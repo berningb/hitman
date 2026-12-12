@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Social Fabric — Vertical Crowd Study</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><div class="mark" aria-hidden="true"><i></i><i></i><i></i></div><div><h1>Social Fabric</h1><p>Vertical crowd study</p></div></div>
+  <div class="status" id="status" role="status"><i></i><span>Initializing WebGPU</span></div>
+</header>
+<main>
+  <section class="panel admin-bar" aria-labelledby="adminTitle">
+    <h2 id="adminTitle">City admin</h2>
+    <div class="admin-fields">
+      <div class="admin-clock">
+        <label for="adminDay">Day</label>
+        <input id="adminDay" type="number" min="1" step="1" value="1">
+      </div>
+      <div class="admin-clock">
+        <label for="adminTime">City time</label>
+        <input id="adminTime" type="time" value="18:00">
+      </div>
+      <div class="admin-weather">
+        <label for="weatherOverride">Weather</label>
+        <select id="weatherOverride"><option value="">Follow forecast</option></select>
+      </div>
+      <div class="admin-range">
+        <label for="speed">Speed <output id="speedOut">1.0×</output></label>
+        <input type="range" id="speed" min="0.25" max="3" step="0.25" value="1">
+      </div>
+      <div class="admin-range">
+        <label for="density">Population <output id="densityOut">192</output></label>
+        <input type="range" id="density" min="48" max="4096" step="48" value="192">
+      </div>
+      <div class="admin-actions">
+        <button type="button" id="pause">Ⅱ Pause</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+    </div>
+    <div id="timePresets" class="time-presets" role="group" aria-label="City time presets">
+      <button type="button" data-minute="360">Dawn</button>
+      <button type="button" data-minute="720">Noon</button>
+      <button type="button" data-minute="1080">Dusk</button>
+      <button type="button" data-minute="0">Midnight</button>
+    </div>
+  </section>
+  <section class="stage" aria-label="Interactive tower viewport">
+    <canvas id="view" tabindex="0" aria-label="Tower view. Use arrow keys to orbit and plus or minus to zoom."></canvas>
+    <canvas id="weatherEffects" aria-hidden="true"></canvas>
+    <div class="stage-label"><span id="districtFloor">CITY OVERVIEW</span><h2 id="districtName">The Loom</h2><p id="districtPurpose">Twelve city districts</p></div>
+    <div id="moneyToast" class="money-toast" aria-live="polite"></div>
+    <dialog id="plotModal" class="plot-modal">
+      <form method="dialog" class="plot-modal-card">
+        <header>
+          <div>
+            <p class="plot-modal-kicker">PLOT</p>
+            <h2 id="plotModalTitle">Choose a building</h2>
+          </div>
+          <button type="submit" id="plotModalClose" value="cancel" aria-label="Close">✕</button>
+        </header>
+        <p id="plotModalStatus" class="plot-modal-status"></p>
+        <section id="plotProducts" class="plot-products" aria-label="Products and sales" hidden></section>
+        <div id="plotChoices" class="plot-choices"></div>
+        <footer class="plot-modal-actions">
+          <button type="button" id="plotUpgrade" disabled>Upgrade</button>
+          <button type="button" id="plotElevator" disabled>Elevators</button>
+          <button type="button" id="clearWreckage" hidden>Clear wreckage</button>
+          <button type="submit" value="cancel">Close</button>
+        </footer>
+      </form>
+    </dialog>
+    <p id="error" role="alert" hidden></p>
+    <div class="viewtools" aria-label="Camera controls">
+      <button id="toolHand" aria-pressed="true" title="Hand tool · select plots (1)">Hand</button>
+      <button id="toolWeapon" aria-pressed="false" title="Weapon · shoot (2)">Gun</button>
+      <button id="toolNet" aria-pressed="false" title="Rescue loose pets (3)">Net</button>
+      <button id="toolWater" aria-pressed="false" title="Put out building fires (4)">Water</button>
+      <button id="scope" aria-pressed="true" title="Toggle scope magnification">Scope</button><button id="zoomOut" aria-label="Zoom out" title="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in" title="Zoom in">+</button><button id="home" aria-label="Reset camera" title="Reset camera">⌂</button>
+    </div>
+    <div class="stage-foot"><span>1 HAND <b>·</b> 2 GUN <b>·</b> 3 NET <b>·</b> 4 WATER</span><span id="fps">— FPS</span></div>
+    <p id="cityEvents" class="city-events" role="status">No active emergencies</p>
+  </section>
+  <aside aria-label="Simulation controls">
+    <section class="panel telemetry">
+      <h2><span class="section-icon">◉</span> Population</h2>
+      <output id="population">192</output>
+      <div class="caption">SIMULATED RESIDENTS</div>
+      <div class="caption" style="margin-top:0.85rem">KARMA</div>
+      <output id="karmaCash" class="karma-cash">$2,500</output>
+      <div class="caption" id="karmaHint">CIVILIAN HIT −$500 · LOSS −$750 MORE</div>
+      <div class="swatches" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="caption" style="margin-top:0.85rem">CITY GROWTH</div>
+      <div id="growthList" class="growth-list"></div>
+      <div class="caption" style="margin-top:0.85rem">SELECTED PLOT</div>
+      <output id="plotLabel" class="plot-label">Hand-click a lot</output>
+      <output id="dogWalkRate" class="caption transport-stats"></output>
+      <div class="caption" style="margin-top:0.85rem">CITY TIME</div>
+      <output id="clock">18:00</output>
+      <div class="caption" id="dayLabel">DAY 1 · CITY ROUTINES</div>
+      <output id="transportStats" class="caption transport-stats">0 aboard · 0 rides · 0 transfers</output>
+      <button id="latestArrival" class="arrival-link" disabled>Waiting for an arrival</button>
+      <output id="incidentStats" class="caption transport-stats">0 residents reacted</output>
+      <output id="medicalStats" class="caption transport-stats">0 awaiting care · 0 recovered · 0 lost</output>
+    </section>
+    <section class="panel forecast" aria-labelledby="forecastTitle">
+      <h2 id="forecastTitle">Weekly forecast</h2>
+      <p id="weatherNow" class="weather-now"></p>
+      <ol id="forecastDays"></ol>
+    </section>
+    <section class="panel levels">
+      <h2><span class="section-icon">▤</span> Floor view</h2>
+      <button id="all" aria-pressed="true">All floors</button>
+      <div id="floors" aria-label="Individual floors"></div>
+      <button id="debugGraph" aria-pressed="false" title="Show walk graph on the selected floor">Graph debug</button>
+    </section>
+    <div class="note"><i></i> WEBGPU <b>·</b> COMPUTE + RENDER</div>
+  </aside>
+</main>
+<script type="module">
+  import("./app.js").catch(error => {
+    console.error(error);
+    document.querySelector("#status span").textContent = "Startup failed";
+    const alert = document.getElementById("error");
+    alert.textContent = "The app files did not load. Check that the local server is running, then reload this page.";
+    alert.hidden = false;
+  });
+</script>
+</body>
+</html>
+
+

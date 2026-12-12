@@ -1,0 +1,31 @@
+# Image generation prompts
+
+Generated with the built-in image generation tool.
+
+## Storefront promenade study
+
+Production concept art sheet, Social Fabric: The Loom. Ultra low poly pure flat untextured vertex colors, architecture as simple rectangular prisms, hard corners, no brick detail, no realism, faceted tiny simple people and mini-city geometry. Two views: six clearly distinct modular facade elevations on top and their isometric promenade arrangement below. Bakery terracotta, produce market sage, plum bookstore, teal cafe, burgundy bar, a police station in slate blue. In-window physical cyan or pink OPEN signs behind lightly tinted transparent glass panes, surrounded by visible window glass, never up on fascia. Mix flat banded facades, stepped roofline, skirted plinth and projecting canopy. Outdoor boxy lanterns and tables along railing with clear walking lane. This should look like a flat shaded low triangle prototype game running on WebGPU.
+
+## Low-poly crowd
+
+Production concept art for Social Fabric: The Loom, explicitly ultra-low-poly instanced crowd Sims for a 12-floor miniature city. Show 6 different full-body residents on a wide clean blue-gray studio board as actual visibly crude flat-shaded polygonal game geometry, approx 96 triangles per resident. Featureless simple heads, solid wedge hair or a cap, one tapered prism for torso, two rigid angular arms, two segmented legs, chunky shoe silhouettes. No modeled fingers, eyes, fabric folds, straps, seams or accessories except optional one-block bag. Broad color blocks in terracotta, amber, moss, ink and cream. Shared rig and consistent proportions with subtle body-width variation. Make the front and three-quarter silhouette read at 12–24 pixels tall. Show a large lineup and below it a smaller lineup walking at isometric camera angle. Small groupings, zero text. This should look like a capture of truly economical low-poly crowd meshes with no textures or smoothing.
+
+## Residents
+
+Create a wide professional low-poly game modeling concept sheet for the original WebGPU miniature city Social Fabric: The Loom. Six varied adult city residents of different builds, ages, skin tones, and everyday jobs, full-body neutral front three-quarter lineup, paired with an enlarged same-character orthographic front, side, back turnaround in a separate lower row. Art directed like a warm architectural scale model: faceted matte faces, sculpted hair masses, broad fabric color blocking, subtle bevels and clear articulated feet and elbows, short silhouettes, credible proportions, compact bags and distinct coat shapes. Clothes muted ochre, moss, terracotta, ink, cream. The models must read as colored silhouettes at tower scale with a simple segmented rig. Neutral muted blue-gray studio board, clean spacing, minimal tiny annotations or none. No brands or borrowed game iconography. Render as actual simple shaded low-poly models with flat colors, no scenery.
+
+## Buildings
+
+Wide production concept sheet for modelers of original game Social Fabric: The Loom, a 12-floor three-tier miniature city at dusk. One main isometric three-floor terrace corner slice on left with beveled terracotta facade, dark woven floor bands, warm windows, recessed shops, low rail and a broad unobstructed foreground promenade, setback garden behind the pedestrian lane. On right four individually spaced orthographic-front plus three-quarter low-poly modular venue facades, distinguish apartment stoop, office lobby, glazed shop with striped awning, open cafe with seating. Consistent snap-grid dimensions, clear reusable mesh seams, chunky geometry, limited flat vertex colors, no brand logos. Clean slate-blue technical presentation. Show entrances at floor height, no needless labels. Architectural scale model render.
+
+## Elevator
+
+Wide low-poly modeling reference board for Social Fabric: The Loom's glass promenade elevator. Hero isometric view of a two-floor external landing attached to terracotta architecture with a slim dark steel shaft, visible moving cab, warm-lit brass frame, sparse clear cool glass, double sliding doors, floor indicator, railings and unobstructed boarding path. In separate panels show a cab with open doors, then identical cab with closed doors, with clearly modeled door frame and separate door leaves, and a simple cutaway revealing a 3 by 3 grid of nine standing positions on the cab floor. Architecture and residents read as miniature scale models, dusk navy and warm amber, quiet slate-blue board. Production-friendly bevels, flat surfaces, minimal text, no extra shafts in detail view.
+
+## Interface
+
+Wide high fidelity game art direction presentation with two clearly framed 16:9 screens stacked vertically for original WebGPU city simulation Social Fabric. Upper screen main menu reads “SOCIAL FABRIC” then “THE LOOM”, with “Enter city” and “Settings” available at left against deep desaturated navy negative space, the luminous warm terracotta 12-floor three-tier city at right framed by a distant blue dusk skyline, gardens and lanterns. Lower screen live simulation HUD, unobstructed full city framed by quiet blue background skyline, compact translucent ink sidebar aligned right with functional sample text “Population”, “32,768”, “City time”, “18:00”, “Pause”, “All floors”, “Elevators”; simple camera controls along bottom. Crisp readable sans and tabular numerals, contrast and restraint, warm amber accent, one large visual focus per screen. Preserve obvious 3 tier skyline with exposed sidewalks and external glass lifts, no borrowed game branding, reticles or characters as protagonists. Treat both as credible shippable desktop interfaces.
+
+## Background
+
+Landscape 16:9 environment concept for Social Fabric: The Loom, a reusable in-game dusk skyline backdrop plate behind an orthographic miniature city tower. Layered flat-roofed dark blue urban blocks, slight elevated orthographic three-quarter viewing angle, thin atmospheric haze, distant scattered tiny dim amber windows, navy upper sky fading toward slate blue at horizon. Soft simplified low-poly city forms, low contrast and level lighting, large calm dark center for the live tower, quietly detailed outer edges. Background only, no foreground tower, no HUD, no typography. Cohesive with a terracotta and amber architectural scale model as foreground.

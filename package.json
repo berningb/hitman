@@ -1,0 +1,6 @@
+{
+  "name": "social-fabric",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" }
+}
