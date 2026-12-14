@@ -1,11 +1,11 @@
-import { architecture, agents, scopeComposite, impactShader, citySky } from './shaders.js';
+import { architecture, agents, scopeComposite, impactShader } from './shaders.js';
 import { cityEventMesh, floorCount, floorHeight, towerGeometry, elevatorGeometry, elevatorState, MARK_LIMIT, IMPACT_STRIDE, packImpacts, pointerRay, surfaceAt } from './geometry.js';
 import { advanceSurfaceWeather, arrivalSlots, bakerySmoke, cityForecast, cityLight, cityWeather, cityWeatherOptions,
   civilianHitFine, civilianLossFine, elevatorCapacity, elevators, figureVertices, hospitalCase, layoutSeed,
   weatherFigureVertices } from './world.js';
-import { applyPlotBuilding, buildCity, buildDogPark, dogParkCost, dogParkSite, findLotAt, plotCatalog, preparePlots, sportsKinds } from './city.js';
+import { applyPlotBuilding, buildCity, buildDogPark, buildingZones, canDemolish, demolishPlot, dogParkCost, dogParkSite, dwellingFloors, findLotAt, generateFloorLots, plotCatalog, preparePlots, sportsKinds, workplaceCapacity, zoneLabels } from './city.js';
 import { beginFire, createShopLedger, dogParkBoost, dogWalkingRate, perimeterDistance, perimeterPosition, petReward, productMenu,
-  productStats, recordPurchases, sprayFire, walkingPetKind, waterHitsToSave } from './city-life.js';
+  productStats, recordPurchases, soakFire, sprayFire, walkingPetKind, waterHitsToSave } from './city-life.js';
 import {
   AGENT_STRIDE_BYTES,
   MAX_NODES_PER_FLOOR,
@@ -16,6 +16,7 @@ import {
   buildRoutes,
   dayIndex,
   formatClock,
+  lifestyleNames,
   packAgents,
   packNodes,
   packSchedules,
@@ -64,9 +65,11 @@ const state = {
   selectedLot: null,
 };
 preparePlots(city, state.openFloors);
+ui.adminFloors.max = floorCount;
+ui.adminFloors.value = state.openFloors;
 const floorCash = new Int32Array(floorCount);
 const floorCashLast = new Int32Array(floorCount);
-const maxAgents = Number(ui.density.max);
+const maxAgents = 4096;
 const crowdOptions = () => ({ elevators: state.hasElevators });
 let population = buildPopulation(city, maxAgents, state.seed, state.openFloors, crowdOptions());
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
@@ -76,6 +79,9 @@ function syncClock() {
   const time = formatClock(state.dayMinutes);
   const day = dayIndex(state.totalMinutes);
   ui.clock.value = time;
+  ui.hudTime.textContent = time;
+  ui.hudDay.textContent = `Day ${day}`;
+  ui.hudTime.closest('button').style.setProperty('--hour-angle', `${state.dayMinutes / 2}deg`);
   ui.dayLabel.textContent = `DAY ${day} · CITY ROUTINES`;
   if (document.activeElement !== ui.adminDay) ui.adminDay.value = day;
   if (document.activeElement !== ui.adminTime) ui.adminTime.value = time;
@@ -122,6 +128,17 @@ ui.adminTime.addEventListener('change', () => {
   const minutes = ui.adminTime.valueAsNumber / 60_000;
   if (Number.isFinite(minutes)) setCityClock(dayIndex(state.totalMinutes), minutes);
   else ui.adminTime.value = formatClock(state.dayMinutes);
+});
+ui.adminFloors.addEventListener('change', () => {
+  const floors = clamp(Math.round(ui.adminFloors.valueAsNumber) || state.openFloors, 1, floorCount);
+  ui.adminFloors.value = floors;
+  if (floors === state.openFloors) return;
+  const previous = state.openFloors;
+  state.openFloors = floors;
+  preparePlots(city, state.openFloors);
+  if (floors > previous) generateFloorLots(city, previous, floors);
+  rebuildCity({ refillCrowd: true });
+  syncGrowth();
 });
 for (const button of ui.timePresets.querySelectorAll('button[data-minute]')) {
   button.addEventListener('click', () => setCityClock(dayIndex(state.totalMinutes), Number(button.dataset.minute)));
@@ -178,7 +195,8 @@ function selectFloor(floor) {
   const district = city.floors[floor]?.district;
   ui.districtFloor.textContent = district ? `FLOOR ${String(floor + 1).padStart(2, '0')}` : 'CITY OVERVIEW';
   ui.districtName.textContent = district?.name ?? 'The Loom';
-  ui.districtPurpose.textContent = district?.description ?? (state.openFloors === 1 ? 'One district starter block' : `${state.openFloors} open districts`);
+  ui.districtPurpose.textContent = district ? `${zoneLabels[district.zone]} zone · ${district.description}`
+    : state.openFloors === 1 ? 'One district starter block' : `${state.openFloors} open districts`;
   ui.all.setAttribute('aria-pressed', String(floor < 0));
   for (const button of ui.floors.children) {
     const index = Number(button.dataset.floor);
@@ -279,13 +297,16 @@ ui.debugGraph.addEventListener('click', () => {
 });
 
 function updateControls() {
-  ui.densityOut.value = format.format(Number(ui.density.value));
-  ui.population.value = ui.densityOut.value;
   const speed = Number(ui.speed.value);
   ui.speedOut.value = (Number.isInteger(speed) ? speed.toFixed(1) : String(speed)) + '×';
   ui.pause.textContent = state.paused ? '▶  Resume' : 'Ⅱ  Pause';
 }
-ui.density.addEventListener('input', updateControls);
+function syncPopulation() {
+  const employed = population.filter(resident => resident.workVenue != null).length;
+  ui.population.value = format.format(population.length);
+  ui.populationDetails.textContent = `${format.format(employed)} EMPLOYED · ${format.format(new Set(population.map(resident => resident.homeVenue)).size)} OCCUPIED HOMES`;
+}
+ui.residentClose.addEventListener('click', () => { ui.residentCard.hidden = true; });
 ui.speed.addEventListener('input', updateControls);
 ui.pause.addEventListener('click', () => {
   state.paused = !state.paused;
@@ -304,7 +325,7 @@ ui.reset.addEventListener('click', () => {
   state.selectedLot = null;
   state.resetCrowd = true;
   state.resetEconomy = true;
-  ui.density.value = ui.density.defaultValue;
+  ui.adminFloors.value = 1;
   ui.speed.value = ui.speed.defaultValue;
   ui.weatherOverride.value = '';
   selectFloor(-1);
@@ -314,6 +335,7 @@ ui.reset.addEventListener('click', () => {
     delete lot.built;
     delete lot.tier;
     delete lot.wrecked;
+    delete lot.demolished;
     delete lot.parkOwner;
     delete lot.dogPark;
   }
@@ -325,6 +347,7 @@ ui.reset.addEventListener('click', () => {
   syncClock();
 });
 updateControls();
+syncPopulation();
 syncClock();
 
 function zoom(factor, clientX, clientY) {
@@ -360,7 +383,13 @@ let shootAt = () => {};
 let pickAt = () => {};
 let useRescueTool = () => {};
 const scope = { enabled: true, pointer: null, flash: -Infinity, shot: -Infinity };
-state.tool = 'hand';
+const toolsBySlot = ['hand', 'gun', 'net', 'water'];
+function cycleTool(direction) {
+  const index = toolsBySlot.indexOf(state.tool);
+  setTool(toolsBySlot[(index + direction + toolsBySlot.length) % toolsBySlot.length]);
+}
+ui.prevTool.addEventListener('click', () => cycleTool(-1));
+ui.nextTool.addEventListener('click', () => cycleTool(1));
 function setTool(tool) {
   state.tool = tool;
   ui.toolHand.setAttribute('aria-pressed', String(tool === 'hand'));
@@ -413,11 +442,17 @@ function endOrbit(event) {
 ui.view.addEventListener('pointerup', endOrbit);
 ui.view.addEventListener('pointercancel', endOrbit);
 ui.view.addEventListener('lostpointercapture', endOrbit);
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+      event.target.closest?.('input, select, textarea, [contenteditable], dialog, [popover]:popover-open')) return;
+  const slot = '1234'.indexOf(event.key);
+  if (event.key.length === 1 && slot >= 0) setTool(toolsBySlot[slot]);
+  else if (event.key.toLowerCase() === 'q') cycleTool(-1);
+  else if (event.key.toLowerCase() === 'e') cycleTool(1);
+  else return;
+  event.preventDefault();
+});
 ui.view.addEventListener('keydown', event => {
-  if (event.key === '1') { setTool('hand'); return; }
-  if (event.key === '2') { setTool('gun'); return; }
-  if (event.key === '3') { setTool('net'); return; }
-  if (event.key === '4') { setTool('water'); return; }
   switch (event.key) {
     case 'ArrowLeft': orbit(-15, 0); break;
     case 'ArrowRight': orbit(15, 0); break;
@@ -441,7 +476,9 @@ function fail(message, error) {
   ui.error.hidden = false;
   ui.error.textContent = message;
   ui.fps.textContent = '— FPS';
-  for (const control of document.querySelectorAll('input, button, select')) control.disabled = true;
+  for (const control of document.querySelectorAll('input, button, select')) {
+    if (!control.hasAttribute('popovertarget')) control.disabled = true;
+  }
 }
 
 async function start() {
@@ -463,7 +500,7 @@ async function start() {
 
   const context = ui.view.getContext('webgpu');
   const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({ device, format: canvasFormat });
+  context.configure({ device, format: canvasFormat, alphaMode: 'premultiplied' });
   const uniform = device.createBuffer({ label: "Scene uniform", size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const crowd = device.createBuffer({
     label: "Crowd agents",
@@ -474,6 +511,11 @@ async function start() {
     size: maxAgents * AGENT_STRIDE_BYTES,
     usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
   });
+  const residentReadback = device.createBuffer({
+    size: maxAgents * AGENT_STRIDE_BYTES,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+  });
+  let readingResident = false;
   let shooting = false;
   const aim = { scale: 1, aspect: 1, centerY: 0, pitch: 0.29, count: 0, width: 1, height: 1, yaw: camera.yaw };
   const scheduleBuffer = device.createBuffer({ size: maxAgents * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -486,7 +528,8 @@ async function start() {
   const lotsById = city.floors.flatMap(floor => floor.lots);
   const lotsByVenue = [];
   const lotsByKey = new Map(lotsById.map(lot => [lot.id, lot]));
-  for (const venue of city.floors.flatMap(floor => floor.venues)) {
+  const venuesById = new Map(city.floors.flatMap(floor => floor.venues).map(venue => [venue.id, venue]));
+  for (const venue of venuesById.values()) {
     lotsByVenue[venue.id] = lotsByKey.get(venue.lotId);
   }
   const transportWords = salesOffset + lotsByVenue.length;
@@ -502,7 +545,7 @@ async function start() {
   const petReadback = device.createBuffer({
     size: petSlots * 48, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
   });
-  const eventMesh = device.createBuffer({ size: 48 * (512 + Math.ceil(lotsById.length / 4) * 60),
+  const eventMesh = device.createBuffer({ size: 48 * (4096 + Math.ceil(lotsById.length / 4) * 352),
     usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   let dogParks = [];
   const parkCounts = new Uint8Array(floorCount);
@@ -559,6 +602,8 @@ async function start() {
   let crowdGeneration = 0;
   function uploadCrowd({ resetEconomy = false } = {}) {
     crowdGeneration++;
+    ui.residentCard.hidden = true;
+    syncPopulation();
     incidentData.fill(0);
     nextIncident = 0;
     latestFloor = 0;
@@ -592,8 +637,10 @@ async function start() {
       device.queue.writeBuffer(karmaBuffer, 0, floorCash);
       syncKarma();
     }
-    device.queue.writeBuffer(crowd, 0, packAgents(population, city, state.dayMinutes));
-    device.queue.writeBuffer(scheduleBuffer, 0, packSchedules(population, city));
+    if (population.length) {
+      device.queue.writeBuffer(crowd, 0, packAgents(population, city, state.dayMinutes));
+      device.queue.writeBuffer(scheduleBuffer, 0, packSchedules(population, city));
+    }
   }
   uploadCrowd({ resetEconomy: true });
 
@@ -633,7 +680,7 @@ async function start() {
   };
   const tower = { buffer: null, count: 0 };
   const shafts = { buffer: null, count: 0 };
-  let carStates = elevators.map((_, index) => elevatorState(0, index));
+  let carStates = elevators.map((_, index) => elevatorState(0, index, state.openFloors));
   let carMesh = elevatorGeometry(carStates, state.openFloors, state.hasElevators);
   const surfaceMeshes = [{ mesh: new Float32Array(0) }, { mesh: new Float32Array(0), glass: true }];
 
@@ -643,7 +690,7 @@ async function start() {
     for (const park of dogParks) parkCounts[park.floor]++;
     solid.length = 0;
     glass.length = 0;
-    const cityMesh = towerGeometry(city, {
+    const cityMesh = towerGeometry(city, { includeSkyline: false,
       openFloors: state.openFloors,
       posters: state.posters,
       elevators: state.hasElevators,
@@ -686,7 +733,11 @@ async function start() {
   }
 
   function openPlotModal(lot) {
+    ui.residentCard.hidden = true;
     state.selectedLot = lot;
+    ui.plotBuildMenu.open = lot.built === false;
+    ui.plotDeletePrompt.hidden = true;
+    ui.plotZone.value = lot.built === false ? city.floors[lot.floor].district.zone : buildingZones(lot)[0];
     paintTower();
     syncPlot();
     if (typeof ui.plotModal.showModal === 'function') ui.plotModal.showModal();
@@ -753,6 +804,45 @@ async function start() {
     }
   }
 
+  const catalogByKind = new Map(plotCatalog.map(choice => [choice.kind, choice]));
+  function plotName(lot) {
+    if (lot.dogPark) return 'Dog park';
+    const name = catalogByKind.get(lot.kind)?.label ?? lot.kind.replace(/([A-Z])/g, ' $1');
+    return name[0].toUpperCase() + name.slice(1);
+  }
+
+  function syncOccupancy(levels, residents, jobs, staff) {
+    const vacancies = levels.reduce((sum, capacity) => sum + capacity, 0) - residents.length;
+    ui.plotOccupancy.hidden = !levels.length && !jobs;
+    if (ui.plotOccupancy.hidden) return;
+    const heading = document.createElement('h3');
+    heading.textContent = levels.length ? `Residents · ${vacancies} available` : `Staff · ${jobs - staff.length} openings`;
+    const sections = (levels.length ? levels : [jobs]).map((capacity, index) => {
+      const people = levels.length ? residents.filter(resident => resident.dwellingFloor === index + 1) : staff;
+      const section = document.createElement('section');
+      const title = document.createElement('h4');
+      const count = document.createElement('span');
+      count.textContent = `${people.length}/${capacity} occupied${levels.length ? ` · ${capacity - people.length} available` : ''}`;
+      title.append(levels.length ? `Floor ${index + 1}` : 'Jobs', count);
+      section.append(title);
+      if (people.length) {
+        const list = document.createElement('ul');
+        for (const resident of people) {
+          const row = document.createElement('li');
+          const type = document.createElement('span');
+          type.textContent = lifestyleNames[resident.lifestyle];
+          row.append(`Resident ${resident.id + 1}`, type);
+          list.append(row);
+        }
+        section.append(list);
+      }
+      return section;
+    });
+    ui.plotOccupancy.replaceChildren(heading, ...sections);
+  }
+
+  ui.plotZone.replaceChildren(...Object.entries(zoneLabels).map(([zone, label]) => new Option(label, zone)));
+  ui.plotZone.addEventListener('change', () => syncPlot());
   syncPlot = () => {
     const lot = state.selectedLot;
     const floor = state.floor >= 0 ? state.floor : lot?.floor ?? 0;
@@ -765,18 +855,34 @@ async function start() {
       ui.plotElevator.disabled = true;
       return;
     }
-    const vacant = lot.built === false;
-    const sportsGround = sportsKinds.includes(lot.kind);
     const park = lot.dogPark;
+    const vacant = lot.built === false && !park;
+    const sportsGround = sportsKinds.includes(lot.kind);
     const burning = fire?.lot === lot;
+    const label = plotName(lot);
+    const zones = buildingZones(lot).map(zone => zoneLabels[zone]).join(' / ');
     const status = park ? 'Dog park · 2 × 2 plots'
-      : sportsGround ? (lot.kind === 'tennis' ? 'Tennis court · 2 × 2 plots · bleachers' : 'Soccer field')
-      : lot.wrecked ? 'fire-damaged wreckage' : burning ? `${lot.kind} · on fire`
-      : vacant ? 'vacant pad' : `${lot.kind} · tier ${lot.tier || 1}`;
+      : sportsGround ? `${label}${lot.publicGround ? ' · 2 × 2 plots' : ''}`
+      : lot.wrecked ? 'fire-damaged wreckage' : burning ? `${label} · on fire`
+      : vacant ? 'vacant pad' : `${label} · tier ${lot.tier || 1}`;
     ui.plotLabel.value = `F${lot.floor + 1} · ${status}`;
-    ui.plotModalTitle.textContent = park ? 'Dog park' : sportsGround ? 'Public sports ground'
-      : lot.wrecked ? 'Clear wreckage' : vacant ? 'Build on this plot' : 'Building inspector';
-    ui.plotModalStatus.textContent = `Floor ${lot.floor + 1} · ${status} · Karma ${moneyFormat.format(state.cash)}`;
+    ui.plotModalTitle.textContent = lot.wrecked ? `${label} wreckage` : vacant ? 'Vacant plot' : label;
+    const zoning = vacant ? zoneLabels[city.floors[lot.floor].district.zone] : zones;
+    const venue = city.floors[lot.floor].venues.find(entry => entry.lotId === lot.id);
+    const levels = dwellingFloors(lot);
+    const jobs = venue ? workplaceCapacity(lot, venue) : 0;
+    const residents = levels.length ? population.filter(agent => agent.homeVenue === venue?.id) : [];
+    const staff = jobs ? population.filter(agent => agent.workVenue === venue.id) : [];
+    syncOccupancy(levels, residents, jobs, staff);
+    ui.plotModalLocation.textContent = `CITY FLOOR ${lot.floor + 1} · ${zoning}`;
+    const condition = burning ? 'On fire · ' : vacant || park || sportsGround ? '' : `Tier ${lot.tier || 1} · `;
+    ui.plotModalStatus.textContent = `${condition}Karma ${moneyFormat.format(state.cash)}`;
+    ui.plotDelete.hidden = !canDemolish(lot) || !ui.plotDeletePrompt.hidden;
+    if (!ui.plotDeletePrompt.hidden && canDemolish(lot)) {
+      const effects = residents.length ? ` This removes housing for ${residents.length} ${residents.length === 1 ? 'resident' : 'residents'}.`
+        : staff.length ? ` This removes ${staff.length} filled ${staff.length === 1 ? 'job' : 'jobs'}.` : '';
+      ui.plotDeleteMessage.textContent = `Delete ${label} and leave a vacant plot?${effects}`;
+    }
     ui.plotUpgrade.disabled = Boolean(park) || sportsGround || vacant || burning || (lot.tier || 1) >= 3 || state.cash < PLOT_UPGRADE_COST;
     ui.plotUpgrade.textContent = (lot.tier || 1) >= 3 ? 'Max tier' : `Upgrade +1 ${moneyFormat.format(PLOT_UPGRADE_COST)}`;
     ui.plotElevator.disabled = state.hasElevators || state.openFloors < 2 || state.cash < ELEVATOR_COST;
@@ -785,25 +891,34 @@ async function start() {
       : state.openFloors < 2
         ? 'Need 2+ floors'
         : `Install elevators ${moneyFormat.format(ELEVATOR_COST)}`;
-    ui.plotChoices.replaceChildren(...(sportsGround || park ? [] : plotCatalog).map(choice => {
+    ui.plotZoneFilter.hidden = Boolean(lot.publicGround || park);
+    ui.plotBuildMenu.hidden = ui.plotZoneFilter.hidden || Boolean(lot.wrecked);
+    ui.plotBuildSummary.textContent = vacant ? 'Build on this plot' : 'Replace building';
+    const zone = ui.plotZone.value;
+    const choices = ui.plotZoneFilter.hidden ? [] : plotCatalog.filter(choice => buildingZones(choice).includes(zone));
+    const lastHome = !vacant && lot.use === 'housing' && !city.floors[lot.floor].lots.some(other =>
+      other !== lot && other.use === 'housing' && other.built !== false && other.parkOwner == null);
+    ui.plotChoices.replaceChildren(...choices.map(choice => {
       const converting = !vacant && lot.kind === choice.kind;
       const cost = vacant ? choice.cost : Math.round(choice.cost * 0.75);
       const button = document.createElement('button');
       button.type = 'button';
-      button.disabled = converting || burning || lot.wrecked || state.cash < cost;
-      button.innerHTML = `<strong>${choice.label}</strong><span>${choice.blurb}</span><span class="price">${converting ? 'Current' : moneyFormat.format(cost)}</span>`;
+      const removesLastHome = lastHome && choice.use !== 'housing';
+      button.disabled = converting || burning || lot.wrecked || state.cash < cost || removesLastHome;
+      button.innerHTML = `<strong>${choice.label}</strong><span>${choice.blurb}</span><span class="price">${converting ? 'Current' : removesLastHome ? 'Last residence on this floor' : moneyFormat.format(cost)}</span>`;
       button.addEventListener('click', () => {
-        if (converting || fire?.lot === lot || lot.wrecked || state.cash < cost) return;
+        if (converting || fire?.lot === lot || lot.wrecked || state.cash < cost || removesLastHome) return;
+        if (!applyPlotBuilding(city, lot, choice)) return;
         state.cash -= cost;
-        if (lot.kind !== choice.kind) ledgers.delete(lot.id);
-        applyPlotBuilding(city, lot, choice);
+        ledgers.delete(lot.id);
+        ui.plotBuildMenu.open = false;
+        ui.plotDeletePrompt.hidden = true;
         rebuildCity({ refillCrowd: true });
         syncKarma();
-        ui.plotModal.close();
       });
       return button;
     }));
-    if (!sportsGround && !park) {
+    if (!sportsGround && !park && zone === 'leisure') {
       const floorPlan = city.floors[lot.floor];
       const site = dogParkSite(floorPlan, lot);
       const available = site && !site.parcels.some(parcel => fire?.lot === parcel);
@@ -824,10 +939,35 @@ async function start() {
     }
   };
 
+  ui.plotDelete.addEventListener('click', () => {
+    if (!canDemolish(state.selectedLot)) return;
+    ui.plotDeletePrompt.hidden = false;
+    syncPlot();
+    ui.plotCancelDelete.focus();
+  });
+  ui.plotCancelDelete.addEventListener('click', () => {
+    ui.plotDeletePrompt.hidden = true;
+    syncPlot();
+    ui.plotDelete.focus();
+  });
+  ui.plotConfirmDelete.addEventListener('click', () => {
+    const lot = state.selectedLot;
+    if (ui.plotDeletePrompt.hidden || !demolishPlot(lot)) return;
+    if (fire?.lot === lot) fire = null;
+    ledgers.delete(lot.id);
+    ui.plotDeletePrompt.hidden = true;
+    ui.plotZone.value = city.floors[lot.floor].district.zone;
+    ui.plotBuildMenu.open = true;
+    rebuildCity({ refillCrowd: true });
+    ui.plotBuildSummary.focus();
+  });
+
   ui.clearWreckage.addEventListener('click', () => {
     const lot = state.selectedLot;
     if (!lot?.wrecked) return;
     delete lot.wrecked;
+    lot.demolished = true;
+    ui.plotBuildMenu.open = true;
     rebuildCity();
   });
   ui.plotUpgrade.addEventListener('click', () => {
@@ -836,7 +976,7 @@ async function start() {
         (lot.tier || 1) >= 3 || state.cash < PLOT_UPGRADE_COST) return;
     state.cash -= PLOT_UPGRADE_COST;
     lot.tier = (lot.tier || 1) + 1;
-    rebuildCity();
+    rebuildCity({ refillCrowd: true });
     syncKarma();
   });
   ui.plotElevator.addEventListener('click', () => {
@@ -848,6 +988,7 @@ async function start() {
   ui.plotModal.addEventListener('cancel', () => syncPlot());
 
   syncGrowth = () => {
+    ui.adminFloors.value = state.openFloors;
     const floorCost = floorUpgradeCost(state.openFloors);
     const floorMaxed = state.openFloors >= floorCount;
     ui.growthList.replaceChildren(...[
@@ -924,7 +1065,6 @@ async function start() {
   refreshDebug();
 
   const structureModule = device.createShaderModule({ label: 'Tower material', code: architecture });
-  const skyModule = device.createShaderModule({ label: 'Day and night sky', code: citySky });
   const crowdModule = device.createShaderModule({ label: 'Crowd motion and drawing', code: agents });
   const buffers = [{
     arrayStride: 48,
@@ -951,7 +1091,7 @@ async function start() {
   const lensUniform = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   const impactModule = device.createShaderModule({ label: "Surface impacts", code: impactShader });
-  const [compute, structure, people, glazing, stainPipeline, scopePipeline, impactPipeline, skyPipeline] = await Promise.all([
+  const [compute, structure, people, glazing, stainPipeline, scopePipeline, impactPipeline] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: crowdModule, entryPoint: 'update' } }),
     renderPipeline(structureModule, buffers, 'facadeColor'),
     renderPipeline(crowdModule),
@@ -987,18 +1127,7 @@ async function start() {
       depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
       multisample: { count: samples },
     }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: skyModule, entryPoint: 'skyTriangle' },
-      fragment: { module: skyModule, entryPoint: 'skyColor', targets: [{ format: canvasFormat }] },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
-      multisample: { count: samples },
-    }),
   ]);
-  const skyGroup = device.createBindGroup({
-    layout: skyPipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: uniform } }],
-  });
   const computeGroup = device.createBindGroup({
     layout: compute.getBindGroupLayout(0),
     entries: [
@@ -1112,7 +1241,7 @@ async function start() {
     };
   }
 
-  function updateCityEvents() {
+  function updateCityEvents(step, rain) {
     const time = state.time;
     if (!fire && time >= nextFire) {
       const candidates = lotsById.filter(lot => {
@@ -1126,6 +1255,12 @@ async function start() {
         syncPlot();
       }
       nextFire = time + 57;
+    }
+    if (fire && soakFire(fire, rain, step)) {
+      eventNote = `Rain put the fire out · ${fire.lot.kind} saved`;
+      eventNoteUntil = time + 6;
+      fire = null;
+      syncPlot();
     }
     if (fire && time >= fire.until) {
       const lot = fire.lot;
@@ -1177,7 +1312,7 @@ async function start() {
     activePets = pets;
     petEffects = petEffects.filter(effect => time - effect.start < 0.52);
     const messages = [];
-    if (fire) messages.push(`Fire · ${fire.lot.kind} F${fire.lot.floor + 1} · Water ${fire.hits}/${waterHitsToSave} · ${Math.ceil(fire.until - time)}s`);
+    if (fire) messages.push(`Fire · ${fire.lot.kind} F${fire.lot.floor + 1} · Water ${Math.floor(fire.hits)}/${waterHitsToSave} · ${Math.ceil(fire.until - time)}s`);
     if (loosePet) messages.push(`Loose ${loosePet.kind} F${loosePet.floor + 1} · Net · ${Math.ceil(loosePet.until - time)}s`);
     if (eventNoteUntil > time) messages.push(eventNote);
     const status = messages.join('  /  ') || 'No active emergencies';
@@ -1220,25 +1355,95 @@ async function start() {
     }
   };
 
-  pickAt = event => {
-    if (!running || !aim.count) return;
+  const jobTitles = {
+    police: 'Police officer', hospital: 'Healthcare worker', clinic: 'Clinic worker',
+    office: 'Office worker', bakery: 'Baker', cafe: 'Barista', bar: 'Bartender',
+    salon: 'Stylist', restaurant: 'Restaurant worker', pharmacy: 'Pharmacy worker',
+  };
+  function showResident(resident) {
+    const describe = id => {
+      const venue = venuesById.get(id);
+      if (!venue) return '';
+      const name = catalogByKind.get(venue.kind)?.label ?? venue.kind.replace(/([A-Z])/g, ' $1');
+      return `${name[0].toUpperCase()}${name.slice(1)} · Floor ${venue.floor + 1}`;
+    };
+    const employer = venuesById.get(resident.workVenue);
+    ui.residentName.textContent = `Resident ${resident.id + 1}`;
+    ui.residentType.textContent = lifestyleNames[resident.lifestyle];
+    ui.residentJob.textContent = employer
+      ? `${jobTitles[employer.kind] ?? 'Staff'} · ${describe(employer.id)}${resident.remote ? ' · Remote' : ''}`
+      : 'No job assigned';
+    ui.residentHome.textContent = `${describe(resident.homeVenue)} · Home level ${resident.dwellingFloor}`;
+    ui.residentDestinationLabel.textContent = resident.lifestyle === 'hermit' ? 'Errands' : 'Usual outing';
+    ui.residentDestination.textContent = resident.leisureVenue === resident.homeVenue ? 'Stays home' : describe(resident.leisureVenue);
+    ui.residentPets.textContent = resident.petCount > 1 ? `${resident.petCount} cats` : resident.pet ?? 'None';
+    ui.residentCard.hidden = false;
+  }
+
+  pickAt = async event => {
+    if (!running || readingResident) return;
+    const view = { ...aim };
+    const floorView = state.floor;
+    const generation = crowdGeneration;
     const rect = ui.view.getBoundingClientRect();
-    const clickX = (event.clientX - rect.left) * (ui.view.width / Math.max(rect.width, 1));
-    const clickY = (event.clientY - rect.top) * (ui.view.height / Math.max(rect.height, 1));
-    const ray = pointerRay(clickX, clickY, aim);
+    const clickX = (event.clientX - rect.left) * (view.width / Math.max(rect.width, 1));
+    const clickY = (event.clientY - rect.top) * (view.height / Math.max(rect.height, 1));
+    const ray = pointerRay(clickX, clickY, view);
     const surfaces = [...surfaceMeshes,
       { mesh: carMesh.solid }, { mesh: carMesh.glass, glass: true, cabIds: carMesh.cabIds },
     ];
-    const front = surfaceAt(ray, surfaces, state.floor);
+    const front = surfaceAt(ray, surfaces, floorView);
     const pane = front?.glass ? front : null;
-    const wall = pane ? surfaceAt(ray, surfaces.filter(surface => !surface.glass), state.floor) : front;
+    const wall = pane ? surfaceAt(ray, surfaces.filter(surface => !surface.glass), floorView) : front;
     const contact = pane && (!wall || wall.distance - pane.distance > 6) ? pane : wall;
+    const count = Math.min(view.count, population.length);
+    if (count) {
+      readingResident = true;
+      const bytes = count * AGENT_STRIDE_BYTES;
+      try {
+        const encoder = device.createCommandEncoder();
+        encoder.copyBufferToBuffer(crowd, 0, residentReadback, 0, bytes);
+        device.queue.submit([encoder.finish()]);
+        await residentReadback.mapAsync(GPUMapMode.READ, 0, bytes);
+        if (generation !== crowdGeneration || state.resetCrowd || floorView !== state.floor || state.tool !== 'hand') return;
+        const data = new Float32Array(residentReadback.getMappedRange(0, bytes));
+        const radius = 8 * view.width / Math.max(rect.width, 1);
+        let best = null;
+        for (let id = 0; id < count; id++) {
+          const base = id * AGENT_STRIDE_FLOATS;
+          const phase = data[base + 11];
+          if (phase === PHASE_DEAD || data[base + 23] === 3 ||
+              (floorView >= 0 && Math.abs(data[base + 1] / floorHeight - floorView) > 0.5)) continue;
+          const cell = data[base + 16] * MAX_NODES_PER_FLOOR + data[base + 8];
+          if (phase === 1 && (cell === data[base + 12] || cell === data[base + 13])) continue;
+          const feet = projectAgent(data[base], data[base + 1] + 0.06, data[base + 2], view);
+          const head = projectAgent(data[base], data[base + 1] + 0.68, data[base + 2], view);
+          if (!feet || !head) continue;
+          const depth = 100 - Math.max(feet.depth, head.depth);
+          if (wall && depth > wall.distance + 0.10) continue;
+          const nearestY = clamp(clickY, Math.min(feet.y, head.y), Math.max(feet.y, head.y));
+          const distance = Math.hypot(feet.x - clickX, nearestY - clickY);
+          if (distance <= radius && (!best || distance < best.distance ||
+              (distance === best.distance && depth < best.depth))) best = { id, distance, depth };
+        }
+        if (best) {
+          showResident(population[best.id]);
+          return;
+        }
+      } catch (error) {
+        console.warn('Resident inspection failed', error);
+      } finally {
+        if (residentReadback.mapState === 'mapped') residentReadback.unmap();
+        readingResident = false;
+      }
+    }
+    ui.residentCard.hidden = true;
     const hit = contact || wall;
     if (!hit) return;
     const [x, y, z] = hit.point;
     const floor = hit.floor >= 0 ? hit.floor : clamp(Math.floor(y / floorHeight), 0, state.openFloors - 1);
     if (floor >= state.openFloors) return;
-    const lot = findLotAt(city, x, z, floor);
+    const lot = findLotAt(city, x, z, floor, 0.35);
     if (!lot) return;
     openPlotModal(lot);
   };
@@ -1254,7 +1459,8 @@ async function start() {
       const generation = crowdGeneration;
       const clickX = (event.clientX - rect.left) * (ui.view.width / Math.max(rect.width, 1));
       const clickY = (event.clientY - rect.top) * (ui.view.height / Math.max(rect.height, 1));
-      const count = Math.max(1, Math.min(aim.count || Number(ui.density.value), maxAgents));
+      const count = Math.min(shotAim.count, population.length);
+      if (!count) return;
       const visible = Math.min(count, state.floor < 0 ? 8500 : 18000);
       const ray = pointerRay(clickX, clickY, shotAim);
       const surfaces = [...surfaceMeshes,
@@ -1292,11 +1498,14 @@ async function start() {
           const cell = data[base + 16] * MAX_NODES_PER_FLOOR + data[base + 8];
           if (phase === 1 && (cell === data[base + 12] || cell === data[base + 13])) continue;
           if (shotFloor >= 0 && Math.abs(data[base + 1] / floorHeight - shotFloor) > 0.5) continue;
-          const foot = projectAgent(data[base], data[base + 1] + 0.09, data[base + 2], shotAim);
-          const head = projectAgent(data[base], data[base + 1] + 0.67, data[base + 2], shotAim);
+          const node = city.floors[Math.round(data[base + 16])]?.nodes[Math.round(data[base + 8])];
+          const seated = phase === 1 && (node?.seat || (node?.sportSpot && !node.sportSpot.player));
+          // Chair backs and tabletops sit in front of the body. A real wall is farther than this.
+          const foot = projectAgent(data[base], data[base + 1] + (seated ? 0.12 : 0.09), data[base + 2], shotAim);
+          const head = projectAgent(data[base], data[base + 1] + (seated ? 0.50 : 0.67), data[base + 2], shotAim);
           if (!foot || !head) continue;
           const depth = 100 - Math.max(foot.depth, head.depth);
-          if (wall && depth > wall.distance + 0.10) continue;
+          if (wall && depth > wall.distance + (seated ? 1.15 : 0.10)) continue;
           const dy = head.y - foot.y;
           const t = Math.abs(dy) > 0.01 ? clamp((clickY - foot.y) / dy, 0, 1) : 0;
           const score = Math.hypot(foot.x - clickX, foot.y + dy * t - clickY);
@@ -1387,9 +1596,10 @@ async function start() {
         clockAccum = 0;
       }
     }
-    const count = Number(ui.density.value);
+    const count = population.length;
+    const weather = cityWeather(state.totalMinutes, state.weatherOverride);
     settleTreatment();
-    updateCityEvents();
+    updateCityEvents(step, weather.rain);
     const eventGeometry = cityEventMesh(activePets, fire, petEffects, state.time,
       state.floor < 0 ? dogParks : dogParks.filter(park => park.floor === state.floor));
     if (eventGeometry.length) device.queue.writeBuffer(eventMesh, 0, eventGeometry);
@@ -1409,7 +1619,6 @@ async function start() {
     floorPitch += ((overview ? 0 : 0.30) - floorPitch) * ease;
     const pitch = clamp(camera.tilt + floorPitch, 0.08, 1.35);
     const lighting = cityLight(state.dayMinutes);
-    const weather = cityWeather(state.totalMinutes, state.weatherOverride);
     if (step > 0) {
       [snowDepth, surfaceWater] = advanceSurfaceWeather(snowDepth, surfaceWater, weather, step);
     }
@@ -1418,7 +1627,7 @@ async function start() {
       dt, lighting.daylight, lighting.twilight, lighting.electric,
       lighting.x, lighting.y, lighting.moon, lighting.elevation,
       weather.rain, weather.snow, weather.fog, weather.outdoor,
-      snowDepth, surfaceWater, 0, 0]);
+      snowDepth, surfaceWater, state.openFloors, state.hasElevators ? 1 : 0]);
     drawWeather(weather, state.time, ui.view.width, ui.view.height);
     aim.scale = scale;
     aim.aspect = aspect;
@@ -1434,7 +1643,7 @@ async function start() {
     device.queue.writeBuffer(uniform, 0, values);
 
     if (cabTime !== state.time) {
-      const states = elevators.map((_, index) => elevatorState(state.time, index));
+      const states = elevators.map((_, index) => elevatorState(state.time, index, state.openFloors));
       const mesh = elevatorGeometry(states, state.openFloors, state.hasElevators);
       carStates = states;
       carMesh = mesh;
@@ -1478,7 +1687,7 @@ async function start() {
       colorAttachments: [{
         view: color.createView(),
         resolveTarget: composite ? picture.createView() : screen,
-        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        clearValue: { r: 0, g: 0, b: 0, a: 0 },
         loadOp: 'clear',
         storeOp: 'discard',
       }],
@@ -1486,9 +1695,6 @@ async function start() {
         view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard',
       },
     });
-    render.setPipeline(skyPipeline);
-    render.setBindGroup(0, skyGroup);
-    render.draw(3);
     render.setPipeline(structure);
     render.setBindGroup(0, towerGroup);
     render.setVertexBuffer(0, tower.buffer);

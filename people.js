@@ -1,6 +1,6 @@
 // Stable agent identities, schedules, and CPU route tables for the GPU.
 import { floorCount, floorHeight, leisureSeatOffset } from './world.js';
-import { indoorLeisureKinds, sportsKinds } from './city.js';
+import { dwellingFloors, indoorLeisureKinds, sportsKinds, workplaceCapacity } from './city.js';
 
 export const AGENT_STRIDE_FLOATS = 28; // 7 x vec4f = 112 bytes
 export const AGENT_STRIDE_BYTES = AGENT_STRIDE_FLOATS * 4;
@@ -11,7 +11,6 @@ export const DAY_SECONDS = 180;
 
 export const PHASE_WALK = 0;
 export const PHASE_DWELL = 1;
-const morningPatioVisit = 175;
 
 // Tendencies, not scripts. Schedules jitter per NPC; leisure picks are weighted.
 export const lifestyles = {
@@ -40,17 +39,25 @@ export const lifestyles = {
     flex: 0.30, nightShift: true, lateLeisure: true, pet: null,
     leisureWeights: { park: 5, arcade: 30, shopping: 5, lounge: 20, bar: 30, tennis: 0, baseball: 5, cafe: 5 },
   },
+  officeDrone: { id: 'officeDrone', wake: 420, work: 12, leisure: 2.4, errands: 0, flex: 0, pet: null },
+  hermit: { id: 'hermit', wake: 600, work: 0, leisure: 0, errands: 4.8, flex: 0, pet: null },
+  catLady: { id: 'catLady', wake: 540, work: 8, leisure: 0, errands: 2.4, flex: 0, pet: 'cat' },
 };
 const lifestyleList = Object.values(lifestyles);
+export const lifestyleNames = {
+  doGooder: 'Do-Gooder', socialite: 'Socialite', homebody: 'Homebody', workaholic: 'Workaholic',
+  nightOwl: 'Night Owl', officeDrone: 'Office Drone', hermit: 'Hermit', catLady: 'Cat Lady',
+};
+const essentialKinds = ['market', 'shop', 'pharmacy'];
 const leisureGroups = {
   park: ['park', 'garden', 'picnic', 'lookout', 'orchard', 'pergola', 'sunDeck', 'flowerCourt'],
   arcade: ['arcade'],
   shopping: ['shop', 'market', 'books', 'florist', 'tailor', 'records', 'pharmacy', 'salon', 'laundry', 'dispensary', 'textiles', 'furniture'],
-  lounge: ['lounge', 'cocktail', 'jazz'],
+  lounge: ['lounge', 'cocktail', 'jazz', 'casino'],
   bar: ['bar', 'pub', 'club', 'karaoke', 'dance'],
   tennis: ['tennis'],
-  baseball: ['soccer'],
-  cafe: ['cafe', 'tea', 'bakery'],
+  baseball: ['baseball', 'soccer'],
+  cafe: ['cafe', 'tea', 'bakery', 'restaurant'],
 };
 
 function hash(seed, ...parts) {
@@ -73,10 +80,6 @@ function unit(seed, ...parts) {
 function pick(list, seed, ...parts) {
   if (!list.length) return null;
   return list[hash(seed, ...parts) % list.length];
-}
-
-function pickLifestyle(seed, id) {
-  return lifestyleList[hash(seed, id, 4) % lifestyleList.length];
 }
 
 function durationMinutes(hours, flex, seed, id, salt) {
@@ -112,23 +115,25 @@ function pickWeightedLeisure(destinations, weights, favorites, seed, id, salt = 
   return scored.find(entry => roll < entry.total)?.venue || scored.at(-1).venue;
 }
 
-function venuesByKind(city) {
-  const homes = Array.from({ length: floorCount }, () => []);
-  const works = Array.from({ length: floorCount }, () => []);
-  const leisures = Array.from({ length: floorCount }, () => []);
-  for (const floor of city.floors) {
+function venuesByKind(city, openFloors) {
+  const homes = [];
+  const works = [];
+  const leisures = [];
+  let activeBuildings = 0;
+  for (const floor of city.floors.slice(0, openFloors)) {
     const lots = new Map(floor.lots.map(lot => [lot.id, lot]));
     for (const venue of floor.venues) {
       const lot = lots.get(venue.lotId);
-      if (lot && (lot.built === false || lot.parkOwner != null)) continue;
-      if (venue.use === 'housing') homes[floor.index].push(venue);
-      else {
-        if (venue.use === 'office' || venue.use === 'retail' || venue.late) works[floor.index].push(venue);
-        if ((venue.use === 'leisure' || venue.use === 'retail') && !sportsKinds.includes(venue.kind)) leisures[floor.index].push(venue);
-      }
+      if (!lot || lot.built === false || lot.parkOwner != null || lot.wrecked) continue;
+      if (!lot.publicGround) activeBuildings++;
+      const levels = dwellingFloors(lot);
+      const jobs = workplaceCapacity(lot, venue);
+      if (levels.length) homes.push({ venue, levels, beds: levels.reduce((sum, level) => sum + level, 0) });
+      if (jobs) works.push({ venue, jobs });
+      if (['leisure', 'retail'].includes(venue.use) || essentialKinds.includes(venue.kind)) leisures.push(venue);
     }
   }
-  return { homes, works, leisures };
+  return { homes, works, leisures, activeBuildings };
 }
 
 function buildAdj(floorPlan) {
@@ -194,66 +199,58 @@ export function buildRoutes(city) {
 export function buildPopulation(city, count, seed = 1, openFloors = floorCount, options = {}) {
   const live = Math.max(1, Math.min(floorCount, openFloors));
   const elevators = options.elevators !== false;
-  const { homes, works, leisures } = venuesByKind(city);
+  const { homes, works, leisures, activeBuildings } = venuesByKind(city, live);
   const agents = [];
-  const seats = city.floors.slice(0, live).flatMap(floor => floor.venues.flatMap(venue => {
-    const lot = floor.lots.find(entry => entry.id === venue.lotId);
-    if (lot && (lot.built === false || lot.parkOwner != null)) return [];
-    const chairs = venue.chairs.length ? venue.chairs : venue.seat ? [{ nodeId: venue.nodeId }] : [];
-    return [...(venue.sportSpots ?? []), ...chairs].map(chair => ({ venue, nodeId: chair.nodeId }));
-  }));
-  const nightFloors = city.floors.slice(0, live).filter(floor => floor.district.use === 'nightlife').map(floor => floor.index);
-  const stations = city.floors.slice(0, live).flatMap(floor => floor.venues.filter(venue => {
-    if (venue.kind !== 'police') return false;
-    const lot = floor.lots.find(entry => entry.id === venue.lotId);
-    return !lot || lot.built !== false;
-  }));
-  const officersPerStation = 4;
-  const clampFloor = floor => Math.max(0, Math.min(live - 1, floor));
-  const nearestWith = (floor, venues) => {
-    const start = clampFloor(floor);
-    if (!elevators) return start;
-    for (let distance = 0; distance < live; distance++) {
-      const down = start - distance;
-      const up = start + distance;
-      if (down >= 0 && venues[down]?.length) return down;
-      if (up < live && venues[up]?.length) return up;
+  const homeSlots = [];
+  for (let slot = 0; homes.some(entry => slot < entry.beds) && homeSlots.length < count; slot++) {
+    for (const { venue, beds, levels } of homes) {
+      if (slot < beds && homeSlots.length < count) {
+        homeSlots.push({ home: venue, dwellingFloor: slot < levels[0] ? 1 : 2 });
+      }
     }
-    return start;
-  };
-  for (let id = 0; id < count; id++) {
-    // Keep every fixture's guest within the visible population, even at minimum density.
-    const seat = seats[id];
-    const patrolSlot = id >= seats.length ? id - seats.length : -1;
-    const station = patrolSlot >= 0 && patrolSlot < stations.length * officersPerStation
-      ? stations[Math.floor(patrolSlot / officersPerStation)]
-      : null;
-    const floor = nearestWith(station ? station.floor : seat?.venue.floor ?? id % live, homes);
-    const home = pick(homes[floor], seed, id, 1);
-    const mobility = unit(seed, id, 31);
-    const maxHop = elevators ? Math.max(0, live - 1) : 0;
-    const distance = maxHop === 0 ? 0
-      : mobility < 0.013 ? Math.min(3, maxHop)
-      : mobility < 0.15 ? 1 + hash(seed, id, 33) % Math.min(2, maxHop) : 0;
-    const direction = unit(seed, id, 34) < 0.5 ? -1 : 1;
-    const venueFloor = clampFloor(floor + direction * distance);
-    const life = seat ? lifestyles.doGooder : station ? lifestyles.workaholic : pickLifestyle(seed, id);
-    const jobs = (works[nearestWith(venueFloor, works)] || []).filter(venue => venue.kind !== 'police');
-    const cafeJobs = jobs.filter(venue => leisureGroups.cafe.includes(venue.kind));
-    const workPool = life.id === 'workaholic' && cafeJobs.length && unit(seed, id, 38) < 0.2
-      ? cafeJobs : jobs;
-    const work = station || (seat ? home : pick(workPool, seed, id, 2) || home);
-    const wantNight = life.lateLeisure || life.nightShift;
-    const leisureFloor = elevators && nightFloors.length && wantNight && unit(seed, id, 35) < 0.55
-      ? pick(nightFloors, seed, id, 36) : nearestWith(venueFloor, leisures);
-    const pool = (leisures[leisureFloor] || leisures[floor] || []).filter(venue => venue.id !== work.id);
-    const destinations = pool.length ? pool : leisures[floor] || [home];
+  }
+  const occupiedSeats = new Set();
+  for (const [id, { home, dwellingFloor }] of homeSlots.entries()) {
+    const floor = home.floor;
+    const reachable = venue => elevators || venue.floor === floor;
+    const jobs = works.filter(entry => entry.jobs > 0 && reachable(entry.venue));
+    const offices = jobs.filter(entry => entry.venue.kind === 'office');
+    const venues = leisures.filter(reachable);
+    const bars = venues.filter(venue => leisureGroups.bar.includes(venue.kind));
+    const shops = venues.filter(venue => essentialKinds.includes(venue.kind));
+    const eligible = lifestyleList.filter(life => {
+      if (life === lifestyles.officeDrone) return offices.length && bars.length;
+      if (life === lifestyles.catLady) return activeBuildings >= 24 && offices.length && shops.length;
+      if (life === lifestyles.hermit) return shops.length;
+      return true;
+    });
+    const life = pick(eligible, seed, id, 4);
+    const remote = life === lifestyles.catLady;
+    const hermit = life === lifestyles.hermit;
+    const drone = life === lifestyles.officeDrone;
+    const directSchedule = remote || hermit || drone;
+    const stations = jobs.filter(entry => entry.venue.kind === 'police' && entry.venue.floor === floor);
+    const jobPool = remote || drone ? offices : jobs.filter(entry => entry.venue.kind !== 'police');
+    const nearby = Math.min(...jobPool.map(entry => Math.abs(entry.venue.floor - floor)));
+    const nearestJobs = jobPool.filter(entry => Math.abs(entry.venue.floor - floor) === nearby);
+    const job = hermit ? null : (!directSchedule && id % 4 === 0 ? pick(stations, seed, id, 16) : null) ??
+      pick(nearestJobs, seed, id, 2) ?? (!directSchedule ? pick(stations, seed, id, 16) : null);
+    if (job) job.jobs--;
+    const employer = job?.venue;
+    const work = remote || !employer ? home : employer;
+    const destinations = venues.filter(venue => venue !== employer && (venue.floor === floor ||
+      venue.floor === work.floor || (life.lateLeisure && venue.late)));
     const favorites = [];
-    for (let n = 0; n < 3; n++) {
-      const pickFav = pickWeightedLeisure(destinations, life.leisureWeights, [], seed, id, 50 + n);
+    for (let n = 0; !directSchedule && n < 3; n++) {
+      const pickFav = pickWeightedLeisure(destinations.filter(venue => !favorites.includes(venue)), life.leisureWeights, [], seed, id, 50 + n);
       if (pickFav && !favorites.includes(pickFav)) favorites.push(pickFav);
     }
-    const leisure = seat?.venue ?? pickWeightedLeisure(destinations, life.leisureWeights, favorites, seed, id) ?? home;
+    const leisure = (drone ? pick(bars, seed, id, 60)
+      : hermit || remote ? pick(remote && bars.length && unit(seed, id, 61) < 0.15 ? bars : shops, seed, id, 60)
+        : pickWeightedLeisure(destinations, life.leisureWeights, favorites, seed, id)) ?? home;
+    const seats = [...(leisure.sportSpots ?? []), ...leisure.chairs, ...(leisure.seat ? [leisure] : [])];
+    const seat = seats.find(entry => entry.nodeId != null && !occupiedSeats.has(`${leisure.floor}:${entry.nodeId}`));
+    if (seat) occupiedSeats.add(`${leisure.floor}:${seat.nodeId}`);
     const leisureNode = seat?.nodeId ?? leisure.nodeId;
     const sports = sportsKinds.includes(leisure.kind);
 
@@ -261,12 +258,13 @@ export function buildPopulation(city, count, seed = 1, openFloors = floorCount, 
     let workUntil;
     let leisureUntil;
     let nightShift = false;
-    let noShift = Boolean(seat);
-    if (seat) {
-      leaveHome = 9 * 60 + Math.floor(unit(seed, id, 5) * 145);
-      workUntil = 15 * 60 + 45 + Math.floor(unit(seed, id, 6) * 168);
-      leisureUntil = (leisure.late || sports ? 22 : 20) * 60 + 30 + Math.floor(unit(seed, id, 7) * 75);
-    } else if (life.nightShift || (work.late && life.id !== 'homebody' && unit(seed, id, 46) < 0.55)) {
+    const noShift = !employer;
+    if (directSchedule) {
+      leaveHome = life.wake;
+      workUntil = leaveHome + life.work * 60;
+      const outingMinutes = hermit ? 60 + hash(seed, id, 63) % 91 : (life.leisure + life.errands) * 60;
+      leisureUntil = workUntil + outingMinutes;
+    } else if (!noShift && (life.nightShift || (work.late && life.id !== 'homebody' && unit(seed, id, 46) < 0.55))) {
       nightShift = true;
       const shift = durationMinutes(life.work, life.flex, seed, id, 6);
       // Shader night shifts need leaveHome > workUntil so the window crosses midnight.
@@ -277,16 +275,11 @@ export function buildPopulation(city, count, seed = 1, openFloors = floorCount, 
       leisureUntil = (workUntil + durationMinutes(life.leisure + life.errands, life.flex, seed, id, 7)) % DAY_MINUTES;
     } else {
       leaveHome = wakeMinutes(life.wake, life.flex, seed, id);
-      workUntil = (leaveHome + durationMinutes(life.work, life.flex, seed, id, 6)) % DAY_MINUTES;
+      workUntil = noShift ? leaveHome : (leaveHome + durationMinutes(life.work, life.flex, seed, id, 6)) % DAY_MINUTES;
       leisureUntil = (workUntil + durationMinutes(life.leisure + life.errands, life.flex, seed, id, 7)) % DAY_MINUTES;
       // Keep the day shift linear so appointment windows do not wrap mid-day.
       if (workUntil < leaveHome) workUntil = Math.min(DAY_MINUTES - 30, leaveHome + Math.round(life.work * 50));
       if (leisureUntil < workUntil) leisureUntil = Math.min(DAY_MINUTES - 5, workUntil + Math.round((life.leisure + life.errands) * 50));
-      if (life.id === 'homebody' && unit(seed, id, 48) < 0.22) {
-        noShift = true;
-        workUntil = leaveHome;
-        leisureUntil = leaveHome + durationMinutes(life.leisure + life.errands + 0.5, life.flex, seed, id, 7);
-      }
     }
     const speed = 1.15 + unit(seed, id, 8) * 0.9;
     const color = unit(seed, id, 9);
@@ -300,8 +293,11 @@ export function buildPopulation(city, count, seed = 1, openFloors = floorCount, 
       leisureNode,
       leisureFloor: leisure.floor,
       homeVenue: home.id,
-      workVenue: work.id,
-      police: work.kind === 'police',
+      dwellingFloor,
+      workVenue: employer?.id ?? null,
+      remote,
+      directSchedule,
+      police: employer?.kind === 'police',
       leisureVenue: leisure.id,
       leaveHome,
       workUntil,
@@ -311,6 +307,7 @@ export function buildPopulation(city, count, seed = 1, openFloors = floorCount, 
       dwellJitter,
       lifestyle: life.id,
       pet: life.pet,
+      petCount: remote ? 15 + hash(seed, id, 62) % 6 : Number(Boolean(life.pet)),
       favorites: favorites.map(venue => venue.id),
       noShift,
       seated: Boolean(seat),
@@ -323,14 +320,19 @@ export function buildPopulation(city, count, seed = 1, openFloors = floorCount, 
   return agents;
 }
 
+// Negative integer bands encode workwear. The fractional seed and
+// positive police flag remain available to the existing simulation.
+const workwear=new Map([
+  ['bakery cafe restaurant market',1], ['hospital pharmacy clinic',2],
+  ['office townHall hotel motel hostel',3], ['studio salon textiles gallery theatre',4],
+  ['gym shop furniture electrical waterWorks',5], ['bar arcade casino',6],
+].flatMap(([kinds,id])=>kinds.split(' ').map(kind=>[kind,id])));
 export function packAgents(agents, city, minutes = 0) {
   const data = new Float32Array(agents.length * AGENT_STRIDE_FLOATS);
   for (let i = 0; i < agents.length; i++) {
     const agent = agents[i];
     const home = city.floors[agent.floor].nodes[agent.homeNode];
-    const visitingPatio = agent.seated && !agent.sports &&
-      ((minutes >= agent.leaveHome && minutes < agent.leaveHome + morningPatioVisit) ||
-       (minutes >= agent.workUntil && minutes < agent.leisureUntil));
+    const visitingPatio = agent.seated && !agent.sports && minutes >= agent.workUntil && minutes < agent.leisureUntil;
     const visitNode = visitingPatio ? city.floors[agent.leisureFloor].nodes[agent.leisureNode] : null;
     const startFloor = visitNode ? agent.leisureFloor : agent.floor;
     const startNode = visitNode ? agent.leisureNode : agent.homeNode;
@@ -340,7 +342,10 @@ export function packAgents(agents, city, minutes = 0) {
     data[base + 0] = visitNode ? visitNode.x - (visitNode.seat.internal ? 0 : leisureSeatOffset) : home.x + Math.cos(angle) * radius;
     data[base + 1] = startFloor * floorHeight;
     data[base + 2] = visitNode ? visitNode.z : home.z + Math.sin(angle) * radius;
-    data[base + 3] = Math.min(agent.color, 0.99999) + Number(Boolean(agent.police));
+    const place=city.floors[agent.workFloor]?.venues;
+    const job=place?.find(v=>v.id===agent.workVenue)?.kind;
+    const uniform=agent.remote||agent.noShift?0:workwear.get(job)??0;
+    data[base + 3] = Math.min(agent.color, 0.99999) + (agent.police?1:-uniform);
     data[base + 4] = agent.dwellJitter;
     data[base + 5] = agent.speed;
     data[base + 6] = visitNode ? 0 : 1;
@@ -388,10 +393,11 @@ export function packSchedules(agents, city) {
     data[base + 2] = agent.leisureUntil;
     const workClass = visitStayClass(venueKind(agent.workVenue));
     const leisureClass = visitStayClass(venueKind(agent.leisureVenue));
+    const visitVenue = agent.leisureVenue === agent.homeVenue ? 0 : agent.leisureVenue + 1;
     data[base + 3] = Number(agent.noShift) + (agent.seated ? 2 : 0) +
       (agent.lateLeisure ? 4 : 0) + (agent.nightShift ? 8 : 0) +
-      (workClass << 4) + (agent.sports ? 128 : 0) + (leisureClass << 8) +
-      (agent.indoorLeisure ? 2048 : 0) + ((agent.leisureVenue + 1) << 12);
+      (workClass << 4) + (agent.directSchedule ? 64 : 0) + (agent.sports ? 128 : 0) + (leisureClass << 8) +
+      (agent.indoorLeisure ? 2048 : 0) + (visitVenue << 12);
   }
   return data;
 }
@@ -433,6 +439,5 @@ const day_seconds = ${DAY_SECONDS}.0;
 const max_nodes = ${MAX_NODES_PER_FLOOR}u;
 const phase_walk = ${PHASE_WALK}.0;
 const phase_dwell = ${PHASE_DWELL}.0;
-const patio_morning_minutes = ${morningPatioVisit}.0;
 `;
 }

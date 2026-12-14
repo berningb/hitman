@@ -1,0 +1,88 @@
+﻿<!doctype html><html lang="en"><meta charset="utf-8"><title>Social Fabric · Model review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#12212a;color:#faf2db;font:14px system-ui;overflow:hidden}
+main{position:relative;height:calc(100vh - 42px);display:flex;isolation:isolate}
+section{flex:1;background:radial-gradient(ellipse at 50% 95%,#537479,#192b38 80%);padding:18px 24px;position:relative}
+section+section{border-left:1px solid #91a69c66}
+small{font:bold 12px monospace;letter-spacing:1px;color:#c3d8dd}section+section small{color:#ffc174}
+h2{font-size:22px;margin:5px 0}canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+footer{display:flex;padding:6px 14px;gap:8px;align-items:center}footer small{flex:1;letter-spacing:0}
+button{background:#25404d;border:1px solid #557079;border-radius:5px;padding:5px 12px;color:inherit;cursor:pointer}
+section:after{content:'';position:absolute;bottom:10%;left:19%;width:62%;height:11%;background:radial-gradient(ellipse,#06132180,transparent 70%)}
+</style>
+<main><section><small>A  /  CURRENT GAME</small><h2></h2></section><section><small>B  /  SCULTA</small><h2></h2></section><canvas></canvas></main>
+<footer><small>Drag to turn both models</small><button id="play">Pause</button><button id="spin">Auto rotate</button><button id="reset">Reset</button></footer>
+<script>
+const data=/*DATA*/;
+const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2',{alpha:true,antialias:true});
+document.querySelectorAll('h2').forEach((h,i)=>h.textContent=data.labels[i]);
+const prog=gl.createProgram();
+function shader(type,src){
+ const s=gl.createShader(type);gl.shaderSource(s,'#version 300 es\n'+src);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+ gl.attachShader(prog,s);
+}
+shader(gl.VERTEX_SHADER,`
+in vec3 pos;in vec3 normal;in vec4 tint;in vec3 motion;
+uniform vec4 view;uniform vec4 scale;uniform vec4 anim;
+out vec4 color;
+vec3 rotatePoint(vec3 p){
+ float depth=p.x*view.x+p.z*view.y;
+ return vec3(p.x*view.y-p.z*view.x,p.y*view.w-depth*view.z,p.y*view.z+depth*view.w);
+}
+void main(){
+ vec3 p=pos;
+ float stepX=motion.y*anim.y;
+ p+=vec3(motion.x*anim.x+stepX,max(0.,stepX)*.58,motion.z*anim.z);
+ p.y-=scale.z;
+ vec3 q=rotatePoint(p);
+ gl_Position=vec4(q.x*scale.x,q.y*scale.y-.095,-q.z*scale.w,1.);
+ vec3 n=rotatePoint(normal);
+ float brightness=.6+.51*max(dot(n,normalize(vec3(-.5,.9,.63))),0.)+.14*max(dot(n,vec3(.9,0.,.2)),0.);
+ color=vec4(tint.rgb*brightness,tint.a);
+}`);
+shader(gl.FRAGMENT_SHADER,'precision highp float;in vec4 color;out vec4 frag;void main(){frag=color;}');
+gl.linkProgram(prog);gl.useProgram(prog);gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+const u=name=>gl.getUniformLocation(prog,name),view=u('view'),scale=u('scale'),anim=u('anim');
+const arrays=data.buffers.map(({bytes,opaque})=>{
+ const values=new Float32Array(Uint8Array.from(atob(bytes),x=>x.charCodeAt(0)).buffer);
+ const vao=gl.createVertexArray();gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ARRAY_BUFFER,values,gl.STATIC_DRAW);
+ let offset=0;
+ for(const [name,size] of [['pos',3],['normal',3],['tint',4],['motion',3]]){
+  const loc=gl.getAttribLocation(prog,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,52,offset);offset+=size*4;
+ }
+ return {vao,opaque,total:values.length/13};
+});
+let yaw=data.angle,pitch=data.pitch,drag,spin=false,time=0,playing=data.name!=='bakery',dirty=true,last=0;
+const play=document.querySelector('#play'),turn=document.querySelector('#spin');
+play.hidden=!playing;
+play.onclick=()=>{playing=!playing;play.textContent=playing?'Pause':'Play'};
+turn.onclick=()=>{spin=!spin;turn.textContent=spin?'Stop turn':'Auto rotate'};
+function orbit(dx,dy){yaw+=dx*6.28;pitch=Math.min(1.5,Math.max(-.5,pitch+dy*2));dirty=true}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=e};
+canvas.onpointermove=e=>{if(drag){orbit((e.clientX-drag.clientX)/canvas.clientWidth,(e.clientY-drag.clientY)/canvas.clientHeight);drag=e}};
+canvas.onlostpointercapture=()=>drag=null;
+onmessage=e=>{const m=e.data;if(e.source===parent&&m?.type==='folio-orbit'&&Number.isFinite(m.dx)&&Number.isFinite(m.dy))orbit(m.dx,m.dy)};
+canvas.ondblclick=document.querySelector('#reset').onclick=()=>{yaw=data.angle;pitch=data.pitch;time=0;dirty=true;if(spin)turn.click()};
+function resize(){canvas.width=canvas.clientWidth*2;canvas.height=canvas.clientHeight*2;dirty=true}
+onresize=resize;resize();
+function draw(now){
+ requestAnimationFrame(draw);
+ if(!dirty&&(!playing&&!spin||now-last<32))return;
+ const dt=Math.min(.075,(now-last)/1000);last=now;
+ if(playing)time+=dt;if(spin)yaw+=dt*.55;
+ const t=time%3.8,a=Math.max(0,Math.min(1,(t-.35)/.84,(3.41-t)/.84)),open=a*a*(3-2*a);
+ gl.uniform4f(anim,open,Math.sin(time*10),Math.sin(time*8),0);
+ gl.uniform4f(view,Math.sin(yaw),Math.cos(yaw),Math.sin(pitch),Math.cos(pitch));
+ const w=canvas.width/2,h=canvas.height,span=Math.max(data.span,data.diameter*h/w);
+ gl.uniform4f(scale,2*h/w/span,2/span,data.center,1/data.diameter);
+ gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ arrays.forEach(({vao,opaque,total},i)=>{
+  gl.viewport(w*i,0,w,h);gl.bindVertexArray(vao);gl.drawArrays(gl.TRIANGLES,0,opaque);
+  gl.depthMask(false);gl.drawArrays(gl.TRIANGLES,opaque,total-opaque);gl.depthMask(true);
+ });
+ dirty=false;
+}
+requestAnimationFrame(draw);
+</script></html>

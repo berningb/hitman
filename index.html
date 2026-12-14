@@ -10,11 +10,18 @@
 <body>
 <header class="top">
   <div class="brand"><div class="mark" aria-hidden="true"><i></i><i></i><i></i></div><div><h1>Social Fabric</h1><p>Vertical crowd study</p></div></div>
+  <nav class="hud-menu" aria-label="City panels">
+    <button class="hud-gold hud-clock" type="button" popovertarget="adminPanel">
+      <span class="clock-dial" aria-hidden="true"></span><span class="clock-readout"><small id="hudDay">Day 1</small><span id="hudTime">18:00</span></span><span class="sr-only">City admin</span>
+    </button>
+    <button class="hud-gold" type="button" popovertarget="forecastPanel"><span class="forecast-icon" aria-hidden="true"></span>Forecast</button>
+    <button class="hud-gold" type="button" popovertarget="statsPanel">City stats</button>
+  </nav>
   <div class="status" id="status" role="status"><i></i><span>Initializing WebGPU</span></div>
 </header>
 <main>
-  <section class="panel admin-bar" aria-labelledby="adminTitle">
-    <h2 id="adminTitle">City admin</h2>
+  <section class="panel admin-bar hud-popout" id="adminPanel" popover aria-labelledby="adminTitle">
+    <div class="popout-heading"><h2 id="adminTitle">City admin</h2><button type="button" popovertarget="adminPanel" popovertargetaction="hide" aria-label="Close city admin">×</button></div>
     <div class="admin-fields">
       <div class="admin-clock">
         <label for="adminDay">Day</label>
@@ -32,9 +39,9 @@
         <label for="speed">Speed <output id="speedOut">1.0×</output></label>
         <input type="range" id="speed" min="0.25" max="3" step="0.25" value="1">
       </div>
-      <div class="admin-range">
-        <label for="density">Population <output id="densityOut">192</output></label>
-        <input type="range" id="density" min="48" max="4096" step="48" value="192">
+      <div class="admin-clock">
+        <label for="adminFloors">Floors</label>
+        <input id="adminFloors" type="number" min="1" step="1" value="1">
       </div>
       <div class="admin-actions">
         <button type="button" id="pause">Ⅱ Pause</button>
@@ -53,42 +60,67 @@
     <canvas id="weatherEffects" aria-hidden="true"></canvas>
     <div class="stage-label"><span id="districtFloor">CITY OVERVIEW</span><h2 id="districtName">The Loom</h2><p id="districtPurpose">Twelve city districts</p></div>
     <div id="moneyToast" class="money-toast" aria-live="polite"></div>
-    <dialog id="plotModal" class="plot-modal">
+    <dialog id="plotModal" class="plot-modal" aria-labelledby="plotModalTitle" aria-describedby="plotModalStatus">
       <form method="dialog" class="plot-modal-card">
         <header>
           <div>
-            <p class="plot-modal-kicker">PLOT</p>
+            <p id="plotModalLocation" class="plot-modal-kicker"></p>
             <h2 id="plotModalTitle">Choose a building</h2>
           </div>
           <button type="submit" id="plotModalClose" value="cancel" aria-label="Close">✕</button>
         </header>
         <p id="plotModalStatus" class="plot-modal-status"></p>
+        <section id="plotOccupancy" class="plot-occupancy" aria-label="Building occupancy" hidden></section>
         <section id="plotProducts" class="plot-products" aria-label="Products and sales" hidden></section>
-        <div id="plotChoices" class="plot-choices"></div>
+        <details id="plotBuildMenu" class="plot-build-menu">
+          <summary id="plotBuildSummary">Build on this plot</summary>
+          <label id="plotZoneFilter" class="plot-zone-filter">Build zone <select id="plotZone"></select></label>
+          <div id="plotChoices" class="plot-choices"></div>
+        </details>
+        <section id="plotDeletePrompt" class="plot-delete-prompt" aria-label="Confirm building deletion" hidden>
+          <p id="plotDeleteMessage"></p>
+          <div class="plot-modal-actions">
+            <button type="button" id="plotCancelDelete">Keep building</button>
+            <button type="button" id="plotConfirmDelete" class="plot-danger">Delete permanently</button>
+          </div>
+        </section>
         <footer class="plot-modal-actions">
           <button type="button" id="plotUpgrade" disabled>Upgrade</button>
           <button type="button" id="plotElevator" disabled>Elevators</button>
           <button type="button" id="clearWreckage" hidden>Clear wreckage</button>
-          <button type="submit" value="cancel">Close</button>
+          <button type="button" id="plotDelete" class="plot-danger" hidden>Delete building</button>
         </footer>
       </form>
     </dialog>
     <p id="error" role="alert" hidden></p>
-    <div class="viewtools" aria-label="Camera controls">
-      <button id="toolHand" aria-pressed="true" title="Hand tool · select plots (1)">Hand</button>
+    <div class="viewtools" role="group" aria-label="Abilities and camera">
+      <button class="hud-gold cycle-tool" id="prevTool" type="button" aria-label="Previous ability" title="Previous ability (Q)">‹</button>
+      <button id="toolHand" aria-pressed="true" title="Hand tool · inspect residents and plots (1)">Hand</button>
       <button id="toolWeapon" aria-pressed="false" title="Weapon · shoot (2)">Gun</button>
       <button id="toolNet" aria-pressed="false" title="Rescue loose pets (3)">Net</button>
       <button id="toolWater" aria-pressed="false" title="Put out building fires (4)">Water</button>
+      <button class="hud-gold cycle-tool" id="nextTool" type="button" aria-label="Next ability" title="Next ability (E)">›</button>
       <button id="scope" aria-pressed="true" title="Toggle scope magnification">Scope</button><button id="zoomOut" aria-label="Zoom out" title="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in" title="Zoom in">+</button><button id="home" aria-label="Reset camera" title="Reset camera">⌂</button>
     </div>
-    <div class="stage-foot"><span>1 HAND <b>·</b> 2 GUN <b>·</b> 3 NET <b>·</b> 4 WATER</span><span id="fps">— FPS</span></div>
+    <div class="stage-foot"><span>Q / E <b>·</b> CYCLE ABILITIES</span><span id="fps">— FPS</span></div>
     <p id="cityEvents" class="city-events" role="status">No active emergencies</p>
+    <section id="residentCard" class="resident-card" aria-labelledby="residentName" hidden>
+      <header><h2 id="residentName"></h2><button id="residentClose" type="button" aria-label="Close resident details">×</button></header>
+      <dl aria-live="polite">
+        <dt>Lifestyle</dt><dd id="residentType"></dd>
+        <dt>Job</dt><dd id="residentJob"></dd>
+        <dt>Home</dt><dd id="residentHome"></dd>
+        <dt id="residentDestinationLabel">After work</dt><dd id="residentDestination"></dd>
+        <dt>Pets</dt><dd id="residentPets"></dd>
+      </dl>
+    </section>
   </section>
-  <aside aria-label="Simulation controls">
+  <aside class="hud-popout" id="statsPanel" popover aria-labelledby="statsTitle">
+    <div class="popout-heading"><h2 id="statsTitle">City stats</h2><button type="button" popovertarget="statsPanel" popovertargetaction="hide" aria-label="Close city stats">×</button></div>
     <section class="panel telemetry">
       <h2><span class="section-icon">◉</span> Population</h2>
-      <output id="population">192</output>
-      <div class="caption">SIMULATED RESIDENTS</div>
+      <output id="population">0</output>
+      <div id="populationDetails" class="caption">HOUSED RESIDENTS</div>
       <div class="caption" style="margin-top:0.85rem">KARMA</div>
       <output id="karmaCash" class="karma-cash">$2,500</output>
       <div class="caption" id="karmaHint">CIVILIAN HIT −$500 · LOSS −$750 MORE</div>
@@ -106,11 +138,6 @@
       <output id="incidentStats" class="caption transport-stats">0 residents reacted</output>
       <output id="medicalStats" class="caption transport-stats">0 awaiting care · 0 recovered · 0 lost</output>
     </section>
-    <section class="panel forecast" aria-labelledby="forecastTitle">
-      <h2 id="forecastTitle">Weekly forecast</h2>
-      <p id="weatherNow" class="weather-now"></p>
-      <ol id="forecastDays"></ol>
-    </section>
     <section class="panel levels">
       <h2><span class="section-icon">▤</span> Floor view</h2>
       <button id="all" aria-pressed="true">All floors</button>
@@ -119,6 +146,11 @@
     </section>
     <div class="note"><i></i> WEBGPU <b>·</b> COMPUTE + RENDER</div>
   </aside>
+  <section class="panel forecast hud-popout" id="forecastPanel" popover aria-labelledby="forecastTitle">
+      <div class="popout-heading"><h2 id="forecastTitle">Weekly forecast</h2><button type="button" popovertarget="forecastPanel" popovertargetaction="hide" aria-label="Close forecast">×</button></div>
+      <p id="weatherNow" class="weather-now"></p>
+      <ol id="forecastDays"></ol>
+    </section>
 </main>
 <script type="module">
   import("./app.js").catch(error => {

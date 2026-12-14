@@ -1,0 +1,116 @@
+﻿<!doctype html><html lang="en"><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#132431;color:#f3f2dd;font:13px system-ui;overflow:hidden}
+canvas{width:100%;height:calc(100vh - 42px);display:block;cursor:grab;touch-action:none;background:radial-gradient(ellipse at 50% 95%,#526f72,#1e3342 75%)}
+canvas:active{cursor:grabbing}header,aside{position:absolute;left:13px;pointer-events:none}
+header{top:11px;color:#ffc383;font:700 11px monospace;letter-spacing:1px}
+aside{bottom:51px;right:13px;display:flex;align-items:end;justify-content:space-between;gap:6px}
+b{font-size:17px;text-shadow:0 1px 5px #000}span{padding:4px 7px;background:#122332ed;border-radius:5px;color:#fae5bc;font:bold 11px monospace}
+footer{height:42px;padding:5px 10px;display:flex;align-items:center;gap:6px}small{flex:1;color:#bad7dc}
+button{background:#284451;border:1px solid #506a74;border-radius:5px;color:inherit;font:inherit;cursor:pointer;padding:5px 9px}button:hover{background:#477781}
+</style>
+<canvas aria-label="Rotate the scene"></canvas><header></header><aside><b></b><span></span></aside>
+<footer><small>Drag to orbit</small><button id="action" hidden></button><button id="pause">Pause</button><button id="reset">Reset</button></footer>
+<script>
+const c=/*SCENE*/;
+const $=s=>document.querySelector(s),canvas=$('canvas');
+$('header').textContent=c.chapter;
+$('b').textContent=c.title;
+$('span').textContent=c.tag;
+canvas.style.background=c.background||'';
+let yaw=0,tilt=0,drag=null,dirty=true,playing=true,elapsed=c.start||0,stage=0;
+function orbit(dx,dy){yaw+=dx*2*Math.PI;tilt=Math.max(-1,Math.min(1.2,tilt+dy*2));dirty=true}
+window.onmessage=e=>{
+ const m=e.data;
+ if(e.source===parent&&m?.type==='folio-orbit'&&Number.isFinite(m.dx)&&Number.isFinite(m.dy))orbit(m.dx,m.dy);
+};
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};
+canvas.onpointermove=e=>{
+ if(!drag)return;
+ orbit((e.clientX-drag[0])/canvas.clientWidth,(e.clientY-drag[1])/canvas.clientHeight);
+ drag=[e.clientX,e.clientY];
+};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.ondblclick=$('#reset').onclick=()=>{yaw=tilt=stage=0;elapsed=c.start||0;dirty=true;update()};
+$('#pause').hidden=!c.loop;
+$('#pause').onclick=e=>{playing=!playing;e.target.textContent=playing?'Pause':'Play'};
+const action=$('#action');
+function update(){
+ const state=c.states?.[stage];
+ if(!state)return;
+ action.hidden=false;action.textContent=state.button;
+ $('span').textContent=state.tag;
+}
+action.onclick=()=>{stage=(stage+1)%c.states.length;elapsed=0;dirty=true;update()};
+update();
+async function start(){
+ const adapter=await navigator.gpu?.requestAdapter();
+ if(!adapter)throw Error('WebGPU unavailable');
+ const d=await adapter.requestDevice();
+ d.onuncapturederror=e=>$('header').textContent=e.error.message;
+ const ctx=canvas.getContext('webgpu'),format=navigator.gpu.getPreferredCanvasFormat();
+ ctx.configure({device:d,format,alphaMode:'premultiplied'});
+ const W=canvas.width=canvas.clientWidth*2,H=canvas.height=canvas.clientHeight*2;
+ const depth=d.createTexture({size:[W,H],format:'depth24plus',usage:GPUTextureUsage.RENDER_ATTACHMENT}).createView();
+ function buffer(value,usage=GPUBufferUsage.STORAGE){
+   const a=new Float32Array(value),b=d.createBuffer({size:a.byteLength,usage:usage|GPUBufferUsage.COPY_DST});
+   d.queue.writeBuffer(b,0,a);return b;
+ }
+ const uniform=buffer(28,GPUBufferUsage.UNIFORM);
+ const architecture=d.createShaderModule({code:c.arch});
+ async function layer(kind,data){
+   const sim=kind==='sim',marks=kind==='marks',glass=kind==='glass',transparent=glass||marks;
+   const module=sim||marks?d.createShaderModule({code:sim?c.agents:c.impact}):architecture;
+   const buffers=sim?[]:[{arrayStride:48,stepMode:'instance',attributes:[0,1,2].map(shaderLocation=>({shaderLocation,offset:16*shaderLocation,format:'float32x4'}))}];
+   const blend=transparent?{color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}}:undefined;
+   const pipeline=await d.createRenderPipelineAsync({layout:'auto',vertex:{module,entryPoint:marks?'impactMark':'draw',buffers},
+     fragment:{module,entryPoint:marks?'impactColor':glass?'facadeGlass':sim?'fragment':'facadeColor',targets:[{format,blend}]},
+     depthStencil:{format:'depth24plus',depthWriteEnabled:!transparent,depthCompare:'less'}});
+   const entries=[{binding:0,resource:{buffer:uniform}}];
+   let rider;
+   if(sim){
+     rider=buffer(data);
+     entries.push({binding:2,resource:{buffer:rider}});
+     for(const [binding,a] of [[4,[0,0,0,1]],[8,4096]])entries.push({binding,resource:{buffer:buffer(a)}});
+   }
+   const group=d.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
+   const dynamic=kind==='events';
+   const vertex=sim?null:buffer(c.lift?c.capacity:dynamic?c.capacity:data,GPUBufferUsage.VERTEX);
+   return (pass,t,state)=>{
+     const values=c.lift?state[kind]:dynamic?events(c,t,state):data;
+     if(!values.length||marks&&state.hide)return;
+     if(dynamic||c.lift)d.queue.writeBuffer(sim?rider:vertex,0,new Float32Array(values));
+     pass.setPipeline(pipeline);pass.setBindGroup(0,group);
+     if(sim)pass.draw(792,data.length/28-1,0,1);
+     else{pass.setVertexBuffer(0,vertex);pass.draw(marks?6:36,values.length/12)}
+   };
+ }
+ const layers=await Promise.all(['mesh','events','sim','glass','marks'].filter(k=>c[k]).map(k=>layer(k,c[k])));
+ let last=0;
+ function tick(now){
+   if(dirty||playing&&c.loop&&now-last>=40){
+     if(playing&&last)elapsed+=Math.min(100,now-last)/1000;
+     dirty=false;last=now;
+     const state=c.lift?liftFrame(elapsed):c.states?.[stage]||{};
+     const t=elapsed*(state.speed||1);
+     const a=c.angle+yaw,p=Math.max(-.6,Math.min(1.48,c.pitch+tilt));
+     const [day,twilight,lamps,rain,snow,haze,minute]=state.light||c.light||[1,0,0,0,0,0,750];
+     d.queue.writeBuffer(uniform,0,new Float32Array([Math.sin(a),Math.cos(a),Math.sin(p),Math.cos(p),
+       2*H/W/c.span,2/c.span,c.focus,-1,1,minute,(c.sim?.length||28)/28,t,0,day,twilight,lamps,.84,.3,0,.65,rain,snow,haze,1,snow,rain,12,1]));
+     const encoder=d.createCommandEncoder();
+     const pass=encoder.beginRenderPass({colorAttachments:[{view:ctx.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}],
+       depthStencilAttachment:{view:depth,depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'}});
+     layers.forEach(draw=>draw(pass,t,state));pass.end();d.queue.submit([encoder.finish()]);
+     canvas.dataset.ready='yes';
+   }
+   requestAnimationFrame(tick);
+ }
+ requestAnimationFrame(tick);
+}
+function events(c,t,state){
+ const frames=c.events[state.variant||0];
+ return frames[Math.floor((t%c.loop)/c.loop*frames.length)];
+}
+/*LIFT*/
+start().catch(e=>$('header').textContent=e.message);
+</script></html>

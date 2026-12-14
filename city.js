@@ -56,18 +56,18 @@ const districtVenues = {
   housing: ['flats', 'lofts', 'duplex', 'rowhouse', 'walkup', 'coop', 'courtyard', 'studios', 'gardenFlats', 'suites', 'mews', 'residence'],
 };
 const venueOptions = Object.entries(districtVenues).flatMap(([use, kinds]) => kinds.map(kind => ({ use, kind })));
-const lateKinds = ['club', 'bar', 'dance', 'karaoke', 'lounge', 'music', 'comedy', 'cinema', 'arcade', 'cocktail', 'jazz', 'pub'];
+const lateKinds = ['club', 'bar', 'dance', 'karaoke', 'lounge', 'music', 'comedy', 'cinema', 'arcade', 'cocktail', 'jazz', 'pub', 'casino'];
 const nightKinds = [...lateKinds, 'dispensary', 'records', 'cafe', 'tea', 'gallery', 'garden', 'park'];
 const barKinds = ['bar', 'lounge', 'cocktail', 'jazz', 'pub', 'music', 'karaoke', 'dance', 'club', 'comedy', 'tea'];
 export const openGardenKinds = ['garden', 'park', 'lookout', 'picnic', 'orchard', 'pergola', 'sunDeck', 'flowerCourt'];
-export const sportsKinds = ['tennis', 'soccer'];
-export const indoorLeisureKinds = ['theatre', 'cinema', 'arcade'];
+export const sportsKinds = ['tennis', 'soccer', 'baseball'];
+export const indoorLeisureKinds = ['theatre', 'cinema', 'arcade', 'casino', 'restaurant', 'gym'];
 export const bleacherHeights = [0.18, 0.40];
 export const dogParkCost = 650;
 
 export function dogParkSite(floor, lot) {
   if (!floor || !lot || lot.parkOwner != null || floor.lots.some(parcel => parcel.q === lot.q && parcel.dogPark)) return null;
-  const protectedKinds = ['hospital', 'police', 'tennis', 'soccer'];
+  const protectedKinds = ['hospital', 'police', ...sportsKinds];
   const block = floor.lots.filter(parcel => parcel.q === lot.q &&
     !protectedKinds.includes(parcel.kind) && !parcel.starterVenue && parcel.parkOwner == null && !parcel.wrecked);
   const columns = [...new Set(block.map(parcel => parcel.x))].sort((a, b) => a - b);
@@ -103,15 +103,91 @@ export function buildDogPark(floor, lot) {
   return park;
 }
 
+export const zoneLabels = {
+  residential: 'Residential',
+  commercial: 'Commercial',
+  leisure: 'Leisure',
+  industrial: 'Industrial',
+};
+const useZones = { housing: 'residential', retail: 'commercial', leisure: 'leisure',
+  office: 'industrial', nightlife: 'leisure', roof: 'leisure' };
+const sharedZones = {
+  dogPark: ['leisure'],
+  bakery: ['commercial', 'leisure', 'industrial'],
+  cafe: ['commercial', 'leisure', 'industrial'],
+  restaurant: ['commercial', 'leisure', 'industrial'],
+  gym: ['leisure', 'industrial'],
+  pharmacy: ['industrial'],
+  hotel: ['residential', 'industrial'],
+  motel: ['residential', 'industrial'],
+  hostel: ['residential'],
+  casino: ['leisure', 'industrial'],
+};
+export function buildingZones({ kind, use, dogPark }) {
+  return sharedZones[dogPark ? 'dogPark' : kind] ?? [useZones[use]];
+}
+
+const homeBeds = { studios: 1, mewsHome: 2, home: 3, rowhouse: 3, duplex: 4,
+  flats: 5, condo: 5, lofts: 5, walkup: 6 };
+const multiStoreyHomes = new Set(['flats', 'condo', 'lofts', 'walkup', 'rowhouse', 'duplex', 'coop', 'suites']);
+const staffedLeisure = new Set(['arcade', 'cinema', 'theatre', 'gym', 'gallery', 'library', 'casino']);
+
+export function residentCapacity(lot) {
+  if (!lot || lot.use !== 'housing' || lot.built === false || lot.parkOwner != null || lot.wrecked) return 0;
+  return (homeBeds[lot.kind] ?? 4) + (lot.tier ?? 1) - 1;
+}
+
+export function dwellingFloors(lot) {
+  const capacity = residentCapacity(lot);
+  if (!capacity) return [];
+  if (!multiStoreyHomes.has(lot.kind)) return [capacity];
+  return [Math.ceil(capacity / 2), Math.floor(capacity / 2)];
+}
+
+export function canDemolish(lot) {
+  return Boolean(lot && lot.built !== false && !lot.wrecked && !lot.publicGround && lot.parkOwner == null);
+}
+
+export function demolishPlot(lot) {
+  if (!canDemolish(lot)) return false;
+  lot.built = false;
+  lot.tier = 0;
+  lot.demolished = true;
+  delete lot.field;
+  return true;
+}
+
+export function workplaceCapacity(lot, venue) {
+  if (!lot || lot.built === false || lot.parkOwner != null || lot.wrecked) return 0;
+  if (lot.kind === 'police') return 4;
+  if (lot.use === 'office' || lot.use === 'retail' || venue.late || staffedLeisure.has(lot.kind)) {
+    return Math.max(1, Math.floor(venue.capacity / 3)) + (lot.tier ?? 1) - 1;
+  }
+  return 0;
+}
+
 // Curated build menu for plot clicks. Costs are karma dollars.
 export const plotCatalog = [
   { use: 'housing', kind: 'home', label: 'Home', blurb: 'Residences', cost: 400 },
-  { use: 'housing', kind: 'flats', label: 'Flats', blurb: 'Walk-up housing', cost: 450 },
+  { use: 'housing', kind: 'rowhouse', label: 'Townhome', blurb: 'Terraced housing', cost: 430 },
+  { use: 'housing', kind: 'flats', label: 'Apartment', blurb: 'Walk-up housing', cost: 450 },
+  { use: 'housing', kind: 'condo', label: 'Condo', blurb: 'Balcony residences', cost: 570 },
+  { use: 'housing', kind: 'studios', label: 'Studio apartment', blurb: 'Compact housing', cost: 390 },
   { use: 'housing', kind: 'lofts', label: 'Lofts', blurb: 'Tall residences', cost: 520 },
+  { use: 'office', kind: 'hotel', label: 'Hotel', blurb: 'Guest rooms and lobby', cost: 790 },
+  { use: 'office', kind: 'motel', label: 'Motel', blurb: 'Roadside guest rooms', cost: 540 },
+  { use: 'office', kind: 'hostel', label: 'Hostel', blurb: 'Shared guest rooms', cost: 460 },
   { use: 'office', kind: 'office', label: 'Office', blurb: 'Work floor', cost: 480 },
+  { use: 'office', kind: 'hospital', label: 'Hospital', blurb: 'Medical center', cost: 850 },
+  { use: 'office', kind: 'police', label: 'Police station', blurb: 'Public safety', cost: 760 },
+  { use: 'office', kind: 'townHall', label: 'Town hall', blurb: 'Municipal services', cost: 710 },
+  { use: 'office', kind: 'electrical', label: 'Electrical substation', blurb: 'Power distribution', cost: 630 },
+  { use: 'office', kind: 'waterWorks', label: 'Water & waste management', blurb: 'Water treatment and waste services', cost: 730 },
   { use: 'office', kind: 'clinic', label: 'Clinic', blurb: 'Care desk', cost: 560 },
   { use: 'office', kind: 'studio', label: 'Studio', blurb: 'Workshop', cost: 500 },
   { use: 'retail', kind: 'cafe', label: 'Cafe', blurb: 'Day trade', cost: 420 },
+  { use: 'retail', kind: 'restaurant', label: 'Restaurant', blurb: 'Table service', cost: 590 },
+  { use: 'retail', kind: 'pharmacy', label: 'Pharmacy', blurb: 'Medicines and supplies', cost: 520 },
   { use: 'retail', kind: 'shop', label: 'Shop', blurb: 'Storefront', cost: 440 },
   { use: 'retail', kind: 'bakery', label: 'Bakery', blurb: 'Corner bake', cost: 460 },
   { use: 'retail', kind: 'market', label: 'Grocery', blurb: 'Fresh produce', cost: 580 },
@@ -124,22 +200,34 @@ export const plotCatalog = [
   { use: 'leisure', kind: 'theatre', label: 'Theatre', blurb: 'Live performances', cost: 650 },
   { use: 'leisure', kind: 'arcade', label: 'Arcade', blurb: 'Indoor games', cost: 540 },
   { use: 'leisure', kind: 'park', label: 'Park', blurb: 'Open green', cost: 380 },
+  { use: 'leisure', kind: 'tennis', label: 'Tennis court', blurb: 'Neighborhood court', cost: 650 },
+  { use: 'leisure', kind: 'soccer', label: 'Soccer field', blurb: 'Small-sided pitch', cost: 630 },
+  { use: 'leisure', kind: 'baseball', label: 'Baseball field', blurb: 'Practice diamond', cost: 680 },
+  { use: 'leisure', kind: 'casino', label: 'Casino', blurb: 'Late-night gaming', cost: 850 },
 ];
 
 export function applyPlotBuilding(city, lot, choice) {
-  if (sportsKinds.includes(lot.kind) || lot.parkOwner != null) return null;
+  if (lot.publicGround || lot.parkOwner != null) return null;
+  const floor = city.floors[lot.floor];
   lot.use = choice.use;
   lot.kind = choice.kind;
   lot.built = true;
+  delete lot.demolished;
   lot.tier = Math.max(1, lot.tier || 1);
   lot.late = lateKinds.includes(choice.kind) || choice.kind === 'dispensary';
-  const floor = city.floors[lot.floor];
+  if (sportsKinds.includes(choice.kind)) {
+    lot.field = { x: lot.x, width: lot.width * 0.84, depth: lot.depth * 0.82 };
+  } else {
+    delete lot.field;
+  }
   const venue = floor?.venues.find(entry => entry.lotId === lot.id);
   if (venue) {
     venue.use = choice.use;
     venue.kind = choice.kind;
     venue.late = lot.late;
     venue.capacity = kindCapacity(choice.kind);
+    if (!['bar', 'cafe', 'tea', 'garden', 'park'].includes(choice.kind)) venue.seat = null;
+    if (!openGardenKinds.includes(choice.kind)) venue.chairs = [];
   }
   return lot;
 }
@@ -316,6 +404,14 @@ function kindCapacity(kind) {
     case 'office': return 18;
     case 'police': return 14;
     case 'hospital': return 24;
+    case 'hotel': return 24;
+    case 'motel': return 12;
+    case 'hostel': return 16;
+    case 'townHall': return 18;
+    case 'electrical': return 5;
+    case 'waterWorks': return 8;
+    case 'restaurant': return 18;
+    case 'casino': return 22;
     case 'clinic': return 12;
     case 'studio': return 9;
     case 'shop': return 10;
@@ -365,7 +461,7 @@ function addSportsGround(lots, venues, quadrant, kind) {
       }
     }
   }
-  Object.assign(lot, { field });
+  Object.assign(lot, { field, publicGround: true });
   Object.assign(venue, { kind, use: 'leisure', late: false, face: lot.face, x: lot.x + lot.width * 0.31,
     z: lot.z + outward * lot.depth / 2, promenade: true, capacity: spots.length,
     seat: null, chairs: [], patioGate: null, sportSpots: spots });
@@ -591,6 +687,7 @@ export function buildCity(seed = 1) {
     const profileDistrict = floorDistricts[floor];
     const district = {
       ...profileDistrict,
+      zone: useZones[profileDistrict.use],
       ...districtStyles[profileDistrict.use],
       ...(floor === 2 ? { marker: 'STUDIOS', band: [0.45, 0.73, 0.78] } : {}),
       ...(profileDistrict.barFloor ? { marker: 'SKY BAR', band: [0.93, 0.49, 0.57] } : {}),
@@ -646,10 +743,32 @@ export function buildCity(seed = 1) {
   };
 }
 
+export function generateFloorLots(city, fromFloor, toFloor) {
+  for (let index = fromFloor; index < toFloor; index++) {
+    const floor = city.floors[index];
+    if (!floor) continue;
+    for (const lot of floor.lots) {
+      if (lot.demolished || lot.wrecked || lot.parkOwner != null || lot.built === true) continue;
+      const venue = floor.venues.find(entry => entry.lotId === lot.id);
+      const seating = venue && (venue.seat || venue.chairs.length);
+      lot.built = seating || sportsKinds.includes(lot.kind) || lot.kind === 'terrace' ||
+        openGardenKinds.includes(lot.kind) || lot.id % 2 === 0;
+      lot.tier = lot.built ? 1 : 0;
+    }
+    const homes = floor.lots.filter(lot => lot.use === 'housing' && !lot.demolished && !lot.wrecked && lot.parkOwner == null);
+    if (homes.length && !homes.some(lot => lot.built)) {
+      homes[0].built = true;
+      homes[0].tier = 1;
+    }
+  }
+  return city;
+}
+
 export function preparePlots(city, openFloors = 1) {
   const starterBakery = city.floors[0].lots.find(lot => lot.kind === 'bakery');
   for (const floor of city.floors) {
     for (const lot of floor.lots) {
+      if (lot.demolished || lot.wrecked) continue;
       const venue = floor.venues.find(entry => entry.lotId === lot.id);
       const seating = venue && (venue.seat || venue.chairs.length);
       const keep = seating || (lot.starterVenue && !lot.wrecked && lot.built == null) || sportsKinds.includes(lot.kind) ||
@@ -666,11 +785,11 @@ export function preparePlots(city, openFloors = 1) {
         continue;
       }
       if (lot.built != null) continue;
-      // Sparse starter: about one in three lots on floor 0, empty pads above.
-      lot.built = floor.index === 0 && lot.id % 3 === 0;
+      // Open the starter homes together so the initial businesses have local residents.
+      lot.built = floor.index === 0 && (lot.use === 'housing' || lot.id % 3 === 0);
       lot.tier = lot.built ? 1 : 0;
     }
-    const homes = floor.lots.filter(lot => lot.use === 'housing');
+    const homes = floor.lots.filter(lot => lot.use === 'housing' && !lot.demolished && !lot.wrecked && lot.parkOwner == null);
     if (floor.index < openFloors && homes.length && !homes.some(lot => lot.built)) {
       homes[0].built = true;
       homes[0].tier = 1;
@@ -686,7 +805,7 @@ export function preparePlots(city, openFloors = 1) {
   return city;
 }
 
-export function findLotAt(city, x, z, floorIndex) {
+export function findLotAt(city, x, z, floorIndex, facadeReach = 0) {
   const floor = city.floors[floorIndex];
   if (!floor) return null;
   for (const lot of floor.lots) {
@@ -696,7 +815,18 @@ export function findLotAt(city, x, z, floorIndex) {
   for (const lot of floor.lots) {
     if (Math.abs(x - lot.x) <= lot.width * 0.5 && Math.abs(z - lot.z) <= lot.depth * 0.5) return lot;
   }
-  return null;
+  let nearest = null;
+  let distance = facadeReach;
+  for (const lot of floor.lots) {
+    if (lot.built === false || lot.parkOwner != null) continue;
+    const gap = Math.hypot(Math.max(0, Math.abs(x - lot.x) - lot.width / 2),
+      Math.max(0, Math.abs(z - lot.z) - lot.depth / 2));
+    if (gap < distance) {
+      nearest = lot;
+      distance = gap;
+    }
+  }
+  return nearest;
 }
 
 export function citySummary(city) {

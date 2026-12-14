@@ -1,5 +1,6 @@
+import {kits,bevel} from './sculta-kits.js';
 import { bakerySmoke, pathMaterial, petLeash, fanMaterial, floodlightMaterial, floorWgsl, lateOpenSignMaterial, leisureSeatOffset, openSignMaterial,
-  puddleSurface, rainSplash, signLetterMaterial, skylineWindowMaterial, snowCap, sportsBallMaterial, sportsSurfaceMaterial, wallMaterial } from './world.js';
+  elevatorIndicator, puddleSurface, rainSplash, signLetterMaterial, skylineWindowMaterial, snowCap, sportsBallMaterial, sportsSurfaceMaterial, wallMaterial } from './world.js';
 import { bleacherHeights, cityWgsl } from './city.js';
 import { peopleWgsl } from './people.js';
 
@@ -11,7 +12,7 @@ struct Scene {
   effects: vec4f, // Frame delta, daylight, twilight, electric lights.
   celestial: vec4f, // Screen position, moon flag, signed solar elevation.
   weather: vec4f, // Rain, snow, haze, discretionary outdoor activity.
-  ground: vec4f, // Accumulated snow and surface water.
+  ground: vec4f, // Snow, surface water, open floor count, elevators built (1 or 0).
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 
@@ -344,8 +345,31 @@ fn rainOnDeck(center: vec4f, size: vec4f, vertex: u32, tint: vec3f) -> Pixel {
   if ((tennisBall || soccerBall) && (!sports_open() || scene.sim.y < 580.0 || scene.sim.y > 1400.0)) {
     return flatFacade(Pixel(vec4f(3, 3, 0, 1), vec3f(0)));
   }
+  // Four batches share the bevel topology exported by Sculta.
+  if (color.w < 0.0) {
+    let code = -color.w;
+    let batch = u32(code) / 10u;
+    let angle = (fract(code) - 0.5) * 6.4;
+    let bevelIndex = min(131u, batch * 36u + vertex);
+    const corners = array<u32,132>(${bevel.join("u,")}u);
+    let bits = vec3u(corners[bevelIndex]) >> vec3u(0,2,4);
+    let signs = vec3f(bits & vec3u(2)) - 1.0;
+    let inset = vec3f(bits & vec3u(1));
+    let radius = min(size.x,min(size.y,size.z)) * 0.24;
+    let v = signs * (size.xyz * 0.5 - inset * radius);
+    let cs = cos(angle);
+    let sn = sin(angle);
+    let pos = project(center.xyz + vec3f(v.x*cs-v.z*sn,v.y,v.x*sn+v.z*cs));
+    let normal = normalize(signs * (1.0 - inset) + vec3f(0.00001));
+    let shade = 0.91 + dot(normal,vec3f(-0.09,0.22,0.12));
+    return flatFacade(Pixel(pos,atmosphericFog(citySurface(color.rgb,4u)*shade,pos.z,false)));
+  }
   let meshCorner = vertices[vertex];
   var local = (meshCorner - vec3f(0.5)) * size.xyz;
+  // Roof slope in the lot's local frontage axis.
+  if (color.w > 2.0) {
+    local.y += select(local.x,local.z,color.w>6.0) * (color.w-select(4.0,8.0,color.w>6.0));
+  }
   if (capped) { local.y = meshCorner.y * size.y * scene.ground.x + 0.001; }
   if (tennisBall || soccerBall) {
     let t = scene.sim.w * select(1.2, 2.4, tennisBall);
@@ -379,6 +403,7 @@ fn rainOnDeck(center: vec4f, size: vec4f, vertex: u32, tint: vec3f) -> Pixel {
   let shopHours = smoothstep(450.0, 480.0, scene.sim.y) * (1.0 - smoothstep(1305.0, 1320.0, scene.sim.y));
   let neon = mix(surface * 0.36, color.rgb * 0.81 + vec3f(0.20), electric * select(shopHours, 1.0, lateSign));
   var shaded = select(select(surface, luminous, size.w == 1.0), neon, openSign);
+  if (size.w == ${elevatorIndicator}.0) { shaded = color.rgb; }
   if (size.w == ${signLetterMaterial}.0) {
     shaded = mix(surface, color.rgb * 1.28, scene.effects.w);
   }
@@ -480,13 +505,11 @@ fn appointment_dest(agent: Agent, sched: Schedule, minutes: f32, id: u32) -> u32
   let nightShift = (flags & 8u) != 0u;
   let indoorLeisure = (flags & 2048u) != 0u;
   let sports = (flags & 128u) != 0u;
-  let canVisit = indoorLeisure || random(id * 73u + 39u) < scene.weather.w;
-  if (hasSeat) {
-    let morning = minutes >= sched.leave_home && minutes < sched.leave_home + patio_morning_minutes;
-    let evening = minutes >= sched.work_until && minutes < sched.leisure_until;
-    // Seat holders keep patio hours even in bad weather; umbrellas cover the rain.
-    return select(home, leisure, (morning || evening) && (!sports || sports_open()));
+  if ((flags & 64u) != 0u) {
+    if (minutes >= sched.leave_home && minutes < sched.work_until) { return work; }
+    return select(home, leisure, minutes >= sched.work_until && minutes < sched.leisure_until);
   }
+  let canVisit = indoorLeisure || random(id * 73u + 39u) < scene.weather.w;
   if (nightShift && (minutes >= sched.leave_home || minutes < sched.work_until)) { return work; }
   let lateMinutes = select(minutes, minutes + 1440.0, minutes < 360.0);
   let outing = 1200.0 + random(id * 19u + 37u) * 310.0;
@@ -495,7 +518,7 @@ fn appointment_dest(agent: Agent, sched: Schedule, minutes: f32, id: u32) -> u32
     if (canVisit || random(id * 87u + 47u) < 0.7) { return leisure; }
   }
   // The city graph allocates corners first, then four promenade midpoints.
-  if (!indoorLeisure && random(id * 31u + 5u) < 0.24) {
+  if (!hasSeat && leisure != home && !indoorLeisure && random(id * 31u + 5u) < 0.24) {
     let first = u32(random(id * 41u + 8u) * 4.0);
     let start = select(sched.work_until, sched.leave_home, noShift);
     let lap = u32(max(0.0, minutes - start) / 16.0);
@@ -503,7 +526,7 @@ fn appointment_dest(agent: Agent, sched: Schedule, minutes: f32, id: u32) -> u32
       leisure = leisure / max_nodes * max_nodes + 4u + ((first + lap) % 4u);
     }
   }
-  let leisureNow = canVisit && !lateLeisure && minutes < sched.leisure_until;
+  let leisureNow = (canVisit || hasSeat) && !lateLeisure && (!sports || sports_open()) && minutes < sched.leisure_until;
   if (noShift) {
     if (leisureNow && minutes >= sched.leave_home) { return leisure; }
     return home;
@@ -521,6 +544,10 @@ fn set_position(agent: Agent, position: vec2f, y: f32, heading: vec2f) -> Agent 
   result.location = vec4f(position.x, y, position.y, result.location.w);
   result.state = vec4f(result.state.xy, heading);
   return result;
+}
+
+fn can_ride(fromFloor: u32, toFloor: u32) -> bool {
+  return scene.ground.w > 0.5 && fromFloor != toFloor && toFloor < u32(scene.ground.z);
 }
 
 fn landing_node(floor: u32, elevator: u32) -> u32 {
@@ -688,8 +715,8 @@ fn react_to_incident(agent: Agent, id: u32, promenadeCrew: bool) -> Agent {
   } else {
     let bias = select(-1, 1, random(id * 151u) < 0.5);
     let alt = i32(floor) + bias;
-    let offFloor = u32(select(alt, i32(floor) - bias, alt < 0 || alt >= i32(floor_n)));
-    let goalFloor = select(floor, offFloor, choice >= 0.73);
+    let offFloor = u32(select(alt, i32(floor) - bias, alt < 0 || alt >= i32(scene.ground.z)));
+    let goalFloor = select(floor, offFloor, choice >= 0.73 && can_ride(floor, offFloor));
     destination = goalFloor * max_nodes + shelter_node(goalFloor, a.location.xz, trigger.point.xy, id);
   }
   var join = u32(a.path.x);
@@ -796,12 +823,12 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
     crowd[id] = walk_to_promenade(agent, dt);
     return;
   }
-  let quietHours = smoothstep(1200.0, 1320.0, minutes) + 1.0 - smoothstep(300.0, 390.0, minutes);
-  let streetShare = mix(0.17, 0.17 * 0.4, quietHours) * scene.weather.w;
   let hasSeat = (u32(sched.flags) & 2u) != 0u;
-  let officerOnPatrol = agent.location.w >= 1.0 && floor == u32(agent.places.y) / max_nodes;
-  let promenadeCrew = !hasSeat && agent.reaction.x == 0.0 && agent.path.w < phase_elevator &&
-    (officerOnPatrol || random(id * 43u + 228u) < streetShare);
+  let station = u32(agent.places.y);
+  let atStation = floor * max_nodes + u32(agent.path.x) == station && agent.path.w == phase_dwell;
+  let onPatrol = agent.path.w == phase_walk && agent.path.z == -1.0;
+  let promenadeCrew = agent.location.w >= 1.0 && agent.reaction.x == 0.0 && (atStation || onPatrol) &&
+    appointment_dest(agent, sched, minutes, id) == station;
   agent = react_to_incident(agent, id, promenadeCrew);
   if (agent.reaction.w == panic_shelter) {
     if (scene.sim.w < agent.reaction.z) { return; }
@@ -873,6 +900,16 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
     agent.path.w = phase_dwell;
   }
   if (agent.path.w >= phase_elevator) {
+    if (!can_ride(u32(agent.trip.x), u32(agent.trip.z))) {
+      if (agent.trip.w >= 0.0) {
+        atomicStore(&trips[1u + u32(agent.trip.y) * cab_capacity + u32(agent.trip.w)], 0u);
+        agent.trip.w = -1.0;
+      }
+      agent.trip.z = agent.trip.x;
+      agent.path.w = phase_dwell;
+      crowd[id] = agent;
+      return;
+    }
     crowd[id] = advance_elevator(agent, dt, id);
     return;
   }
@@ -894,7 +931,7 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
   let targetFloor = appointment / max_nodes;
   var desired = appointment % max_nodes;
   var mode = phase_dwell;
-  if (targetFloor != floor) {
+  if (can_ride(floor, targetFloor)) {
     let elev = nearest_elev(agent.location.xz, floor, targetFloor);
     desired = landing_node(floor, elev);
     mode = phase_elevator;
@@ -1001,9 +1038,9 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
     if (venue > 0u) { atomicAdd(&trips[sales_base + venue - 1u], 1u); }
   }
   if (arrived && floor == targetFloor && current == desired && tick < 0.35) {
-    if (floor == work_floor && current == work_node) { atomicAdd(&karma[home_floor], 2); }
+    if (floor == home_floor && current == home_node) { atomicAdd(&karma[home_floor], 1); }
+    else if (floor == work_floor && current == work_node) { atomicAdd(&karma[home_floor], 2); }
     else if (floor == leisure_floor && current == leisure_node) { atomicAdd(&karma[home_floor], 1); }
-    else if (floor == home_floor && current == home_node) { atomicAdd(&karma[home_floor], 1); }
   }
   let landed = floor * max_nodes + current;
   let landedHome = landed == u32(agent.places.x);
@@ -1012,7 +1049,7 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
   if (arrived && !hasSeat && (landedHome || landedWork || landedLeisure) && agent.journey.w <= scene.sim.w) {
     var stayClass = 3u;
     if (landedHome) { stayClass = 0u; }
-    else if (landedWork) { stayClass = (flags >> 4u) & 7u; }
+    else if (landedWork) { stayClass = (flags >> 4u) & 3u; }
     else { stayClass = (flags >> 8u) & 7u; }
     agent.journey.w = scene.sim.w + visit_hold(stayClass, id);
   }
@@ -1063,17 +1100,25 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
   if (passengerDraw != inCab || arrivalDraw != arriving || (arrivalDraw && u32(agent.journey.z) != slot - seat_count + 1u)) {
     return Pixel(vec4f(3, 3, 0, 1), vec3f(0));
   }
-  let part = vertex / 36u;
+  let slotPart = vertex / 36u;
+  let part = select(slotPart,slotPart - 8u,slotPart >= 20u);
   let corner = vertices[vertex % 36u] - vec3f(0.5, 0, 0.5);
   // The seed travels with the resident, including in the elevator draw.
   let police = agent.location.w >= 1.0;
   let appearance = fract(agent.location.w) * 6.0;
+  let trade = u32(clamp(-floor(agent.location.w),0.0,6.0));
+  let uniforms = array<vec3f,7>(vec3f(0),vec3f(0.95,0.78,0.56),vec3f(0.16,0.68,0.64),
+    vec3f(0.16,0.27,0.40),vec3f(0.65,0.29,0.45),vec3f(0.23,0.45,0.57),vec3f(0.42,0.17,0.32));
   let outfit = min(5u, u32(appearance));
   let cap = outfit == 1u;
   let stocky = outfit == 2u;
   let skirt = !police && outfit == 3u;
   let croppedHair = stocky || outfit == 4u;
   let bag = !police && outfit == 5u;
+  // The skirt covers hip to knee. Rotating thigh corners would pierce its waist.
+  if (skirt && !dead && (part == 4u || part == 5u)) {
+    return Pixel(vec4f(3, 3, 0, 1), vec3f(0));
+  }
   if (part == 11u && !skirt && !bag) {
     return Pixel(vec4f(3, 3, 0, 1), vec3f(0));
   }
@@ -1089,7 +1134,7 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
   let winter = !police && !dead && scene.weather.y > 0.12;
   let umbrella = !winter && !dead && !inCab && !sitting && scene.weather.x > 0.10 &&
     random(id * 61u + 23u) < mix(0.59, 0.93, scene.weather.x);
-  if ((part >= 12u && !umbrella && !winter) || (part == 11u && bag && !skirt && umbrella)) {
+  if ((slotPart >= 20u && !umbrella && !winter) || (part == 11u && bag && !skirt && umbrella)) {
     return Pixel(vec4f(3, 3, 0, 1), vec3f(0));
   }
   let shoulders = select(0.18, 0.22, stocky);
@@ -1104,12 +1149,26 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
   let uniformBlue = vec3f(0.105, 0.18, 0.35);
   let trousers = select(mix(select(vec3f(0.16, 0.16, 0.19), vec3f(0.83, 0.74, 0.60), outfit == 0u || outfit == 4u), homeTint, 0.18),
     uniformBlue * 0.82, police);
-  let shirt = select(homeTint, mix(vec3f(0.91, 0.82, 0.67), homeTint, 0.25), skirt);
+  let casual = select(homeTint, mix(vec3f(0.91, 0.82, 0.67), homeTint, 0.25), skirt);
+  let shirt = select(casual,mix(uniforms[trade],homeTint,0.16),trade!=0u);
   let top = select(select(shirt, mix(homeTint, vec3f(0.21, 0.25, 0.33), 0.32), winter), uniformBlue, police);
   let waist = mix(0.79, 1.0, corner.y);
   var local = corner * vec3f(shoulders * waist, height * 0.40, 0.13 * waist) + vec3f(0, -height * 0.025, 0);
   var material = top;
-  if (part >= 12u) {
+  if (slotPart >= 12u && slotPart < 20u) {
+    // Positions relative to the animated hip. Vertical units follow stature.
+    ${Object.values(kits.tailoring).map(([x,y,z,w,h,d,r,g,b],i)=>'if(slotPart == '+(12+i)+'u){ local = vec3f('+x+',height*'+y+','+z+') + (corner-vec3f(0,0.5,0))*vec3f('+w+',height*'+h+','+d+'); material=vec3f('+[r,g,b]+'); }').join("\n")}
+    if (slotPart==18u && trade==3u) {
+      local=(corner-vec3f(0,0.5,0))*vec3f(.024,height*.239,.012)+vec3f(0,height*.218,.064);
+      material=vec3f(.82,.29,.21);
+    }
+    if (slotPart==12u && trade==1u) {
+      local=corner*vec3f(.124,height*.291,.019)+vec3f(0,0,.061);
+      material=vec3f(.15,.39,.36);
+    }
+    if (slotPart==18u && trade==1u) { local.z+=.013; }
+    if (slotPart==18u && trade==2u) { material=vec3f(1,.98,.92); }
+  } else if (part >= 12u) {
     if (umbrella) {
       let shaftBase = vec3f(shoulders * 0.53, height * 0.28, height * 0.29);
       if (part == 12u) {
@@ -1191,10 +1250,23 @@ fn update(@builtin(global_invocation_id) thread: vec3u) {
       local.z += select(0.0, 0.036, corner.y == 0.0 && corner.z > 0.0);
       material = vec3f(0.96, 0.71, 0.24);
     }
-  } else if (skirt) {
-    let flare = mix(0.23, 0.137, corner.y);
-    local = corner * vec3f(flare, height * 0.26, flare * 0.65) - vec3f(0, height * 0.255, 0);
-    local = rotate_pitch(local, select(pose.limbs.x * -0.42, -0.81, sitting));
+  } else if (part == 11u && skirt) {
+    // Keep the waist fixed and fit the hem around both moving knees.
+    let thigh = height * 0.23;
+    let stride = gait * 0.49;
+    let reach = abs(sin(stride)) * thigh;
+    let waistPoint = vec3f(corner.x * 0.174, 0.014, corner.z * 0.138);
+    let hemPoint = vec3f(corner.x * 0.232, -thigh * cos(stride) - 0.019,
+      corner.z * (0.146 + 2.0 * reach));
+    local = mix(hemPoint, waistPoint, corner.y);
+    if (sitting) {
+      // Lay the skirt across the lap, ending just beyond the bent knees.
+      let lap = vec3f(corner.x * mix(0.214, 0.174, corner.y),
+        mix(-thigh - 0.055, 0.058, corner.y), corner.z * 0.124);
+      local = rotate_pitch(lap, -1.43);
+    } else if (dead) {
+      local = rotate_pitch(local, pose.limbs.x * -0.42);
+    }
     material = homeTint;
   }
   let forward = normalize(agent.state.zw + vec2f(0.0001, 0));
@@ -1263,7 +1335,8 @@ export const scopeComposite = `
   let ring = select(0.0, 1.0 - smoothstep(1.2, 2.7, abs(radius - lens.z)), lensOn);
   let inside = lensOn && radius < lens.z;
   let uv = (select(pixel.xy, lens.xy + delta / 2.25, inside) - kick) / size;
-  var sampled = textureSample(picture, optics, uv).rgb;
+  let scenePixel = textureSample(picture, optics, uv);
+  var sampled = scenePixel.rgb;
   let glow = viewFx[1].z;
   if (glow > 0.0) {
     let pixelSize = 4.0;
@@ -1282,18 +1355,23 @@ export const scopeComposite = `
     let steppedHalo = floor(halo * (glow / 10.0) * 56.0 + 0.5) / 56.0;
     sampled += steppedHalo;
   }
-  let bright = clamp((sampled - 0.38) * 1.19 + 0.48, vec3f(0), vec3f(1));
+  var opacity = max(scenePixel.a, max(sampled.r, max(sampled.g, sampled.b)));
+  let bright = clamp((sampled - 0.38 * opacity) * 1.19 + 0.48 * opacity, vec3f(0), vec3f(opacity));
   var color = select(sampled, mix(bright, bright * vec3f(1.02, 0.99, 0.92), 0.35), inside);
-  color = mix(color, vec3f(0.13, 0.15, 0.17), ring * 0.9);
+  let rimOpacity = ring * 0.9;
+  color = mix(color, vec3f(0.13, 0.15, 0.17), rimOpacity);
+  opacity = mix(opacity, 1.0, rimOpacity);
   let dist = abs(delta);
   let line = min(dist.x, dist.y);
   let extent = max(dist.x, dist.y);
   let ticks = 1.0 - smoothstep(0.5, 1.5, line);
   let cross = inside && extent > 4.0 && extent < lens.z * 0.82;
   let amber = mix(vec3f(0.91, 0.80, 0.63), vec3f(1.0, 0.51, 0.36), lens.w);
-  color = mix(color, amber, select(0.0, ticks * 0.64, cross));
+  let crossOpacity = select(0.0, ticks * 0.64, cross);
+  color = mix(color, amber, crossOpacity);
+  opacity = mix(opacity, 1.0, crossOpacity);
   let centerDot = inside && radius < 1.45;
-  return vec4f(select(color, amber, centerDot), 1);
+  return vec4f(select(color, amber, centerDot), select(opacity, 1.0, centerDot));
 }
 `;
 

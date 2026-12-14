@@ -49,6 +49,13 @@ export function sprayFire(fire, time) {
   return fire.hits >= waterHitsToSave;
 }
 
+// 0.5 hits/s at rain=1: light rain (0.26) still clears before fireLifetime.
+export function soakFire(fire, rain, seconds) {
+  if (!fire || rain <= 0.01 || seconds <= 0) return false;
+  fire.hits += rain * seconds * 0.5;
+  return fire.hits >= waterHitsToSave;
+}
+
 export function perimeterDistance({ halfX, halfZ }, x, z) {
   const u = Math.max(-halfX, Math.min(halfX, x));
   const v = Math.max(-halfZ, Math.min(halfZ, z));

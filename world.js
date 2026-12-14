@@ -16,7 +16,8 @@ export const rainSplash = 10;
 export const wallMaterial = Object.freeze({ brick: 11, stone: 12, timber: 13, concrete: 14, metal: 15, tile: 16 });
 export const fanMaterial = Object.freeze({ roof: 17, alongX: 18, alongZ: 19 });
 export const bakerySmoke = 20;
-export const petLeash = 26;
+// The leash uses a directional mesh, unlike the sign letters at material 26.
+export const petLeash = 31;
 export const pathMaterial = Object.freeze({ gravel: 21, paving: 22, cobble: 23, flagstone: 24, chevron: 25 });
 export const signLetterMaterial = 26;
 export const floodlightMaterial = 27;
@@ -120,6 +121,7 @@ export const floorColors = [
 
 // Each outside bank spans one setback section and shares a transfer floor with its neighbor.
 export const elevatorSize = 1.55;
+export const elevatorIndicator = 32;
 export const elevatorCapacity = 9;
 export const elevatorDwell = 2.48;
 export const arrivalSlots = 256;
@@ -145,7 +147,7 @@ export function elevatorPoint(elevator, across, depth) {
 export const servesFloor = (elevator, floor) => floor >= elevator.bottom && floor <= elevator.top;
 
 // Torso, head, two arms, four leg segments, hair, two shoes, and a skirt or bag.
-export const figureVertices = 12 * 36;
+export const figureVertices = 20 * 36;
 export const weatherFigureVertices = 2 * 36;
 
 export function floorWgsl() {

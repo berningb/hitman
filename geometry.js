@@ -1,9 +1,11 @@
+import {kits,fronts} from './sculta-kits.js';
 import {
   floorCount,
   floorHeight,
   floorColors,
   elevators,
   elevatorSize,
+  elevatorIndicator,
   elevatorDwell,
   elevatorPoint,
   openSignMaterial,
@@ -23,7 +25,8 @@ import {
   bakerySmoke,
   petLeash,
 } from './world.js';
-import { bleacherHeights, buildCity, openGardenKinds, patioFurniture } from './city.js';
+import { bleacherHeights, buildCity, dwellingFloors, openGardenKinds, patioFurniture } from './city.js';
+import { waterHitsToSave } from './city-life.js';
 
 export { floorCount, floorHeight } from './world.js';
 
@@ -55,7 +58,7 @@ export function towerGeometry(city = buildCity(), options = {}) {
   const blockLetters = {
     A: '25755', B: '65656', C: '74447', D: '65556', E: '74647', F: '74644',
     G: '74457', H: '55755', I: '72227', J: '11157', K: '55655', L: '44447', M: '57755', N: '57775', O: '75557', P: '75644',
-    R: '75655', S: '74617', T: '72222', U: '55557', V: '55552', Y: '55222', Z: '71247',
+    R: '75655', S: '74617', T: '72222', U: '55557', V: '55552', W: '55577', Y: '55222', Z: '71247',
   };
   const letterPixels = (label, cell, paint, style = 'block') => {
     for (const [letter, glyph] of [...label].entries()) {
@@ -75,6 +78,14 @@ export function towerGeometry(city = buildCity(), options = {}) {
   };
   // Label, facade paint, and canopy or trim. The floor color still ties each block together.
   const businesses = {
+    hotel: ['HOTEL', [0.56, 0.43, 0.35], [0.83, 0.64, 0.35]],
+    motel: ['MOTEL', [0.35, 0.53, 0.55], [0.85, 0.45, 0.31]],
+    hostel: ['HOSTEL', [0.58, 0.42, 0.31], [0.36, 0.63, 0.56]],
+    restaurant: ['DINING', [0.54, 0.27, 0.25], [0.83, 0.61, 0.32]],
+    casino: ['CASINO', [0.36, 0.23, 0.45], [0.88, 0.46, 0.72]],
+    townHall: ['TOWN HALL', [0.65, 0.58, 0.45], [0.64, 0.75, 0.72]],
+    electrical: ['POWER', [0.42, 0.46, 0.51], [0.92, 0.73, 0.24]],
+    waterWorks: ['WATER', [0.40, 0.52, 0.53], [0.36, 0.72, 0.76]],
     bakery: ['BAKE', [0.67, 0.33, 0.18], [0.87, 0.46, 0.22]],
     market: ['GROCERY', [0.30, 0.53, 0.36], [0.25, 0.61, 0.37]],
     textiles: ['FABRICS', [0.54, 0.28, 0.43], [0.79, 0.38, 0.32]],
@@ -165,9 +176,14 @@ export function towerGeometry(city = buildCity(), options = {}) {
     [1.00, 0.30, 0.55], [1.00, 0.42, 0.38], [0.85, 0.95, 0.38], [0.45, 0.95, 0.88],
     [0.95, 0.62, 0.95], [0.55, 0.82, 0.55], [0.82, 0.55, 0.28], [0.35, 0.42, 0.72],
   ];
+  const newBuildingHeights = {
+    condo: 2.44, hotel: 2.32, motel: 1.19, hostel: 1.78, restaurant: 1.52,
+    casino: 1.85, townHall: 1.79, electrical: 1.15, waterWorks: 1.28,
+  };
   const buildingHeights = { bakery: 1.51, market: 1.26, books: 2.62, cafe: 1.35, bar: 2.00, police: 1.49,
     dispensary: 1.61, florist: 1.21, records: 2.22, pharmacy: 1.67, laundry: 1.28, gallery: 2.54, library: 2.43,
-    lofts: 2.58, walkup: 2.29, courtyard: 1.62, duplex: 1.78, rowhouse: 1.88, gardenFlats: 1.38, mewsHome: 1.36 };
+    lofts: 2.58, walkup: 2.29, courtyard: 1.62, duplex: 1.78, rowhouse: 1.88, gardenFlats: 1.38, mewsHome: 1.36,
+    ...newBuildingHeights };
   const facadeMaterials = {
     bakery: 'brick', books: 'brick', bar: 'brick', rowhouse: 'brick', walkup: 'brick', lofts: 'brick',
     police: 'stone', hospital: 'tile', library: 'stone', post: 'stone', courtyard: 'stone',
@@ -175,6 +191,8 @@ export function towerGeometry(city = buildCity(), options = {}) {
     office: 'concrete', gallery: 'concrete', cinema: 'concrete',
     repair: 'metal', studio: 'metal', music: 'metal', club: 'metal', dance: 'metal',
     market: 'tile', dispensary: 'tile', clinic: 'tile', pharmacy: 'tile', laundry: 'tile',
+    condo: 'concrete', hotel: 'stone', motel: 'concrete', hostel: 'brick', restaurant: 'timber',
+    casino: 'tile', townHall: 'stone', electrical: 'metal', waterWorks: 'concrete',
   };
   const fallbackMaterials = {
     housing: ['brick', 'stone', 'timber', 'concrete'],
@@ -219,19 +237,23 @@ export function towerGeometry(city = buildCity(), options = {}) {
 
   function addBuilding(lot, floor, floorY, accent, frontage) {
     const { x, z, width, depth, use, kind } = lot;
+    const kit = fronts[kind] ?? fronts[use==='housing'?'home':'shop'];
     const business = businesses[kind];
     const variant = (lot.id * 13 + floor * 7) % 4;
     const texture = wallMaterial[facadeMaterials[kind] ?? fallbackMaterials[use][variant]];
     const signatureHeight = buildingHeights[kind];
     const height = signatureHeight === undefined
       ? Math.min(2.88, lot.height + (frontage ? 0.62 : 0))
-      : signatureHeight + (variant - 1.5) * 0.09;
+      : signatureHeight + (variant - 1.5) * 0.09 +
+        (kind in newBuildingHeights ? ((lot.tier ?? 1) - 1) * 0.12 : 0);
     const shift = (lot.id % 7 - 3) * 0.04;
     const wall = (business?.[1] ?? facade[use]).map((value, channel) =>
       value * (business ? 0.80 : 0.66) + accent[channel] * (business ? 0.20 : 0.34) + shift * 0.5);
-    const trim = wall.map(value => value * 0.58);
+    const trim = kit.frame.slice(6);
+    const paint = kit.eave.slice(6);
+    for(let i=0;i<3;i++)wall[i]=wall[i]*.58+paint[i]*.22+kit.pier0[i+6]*.20;
     const commercial = use === 'retail' || use === 'leisure';
-    const plaqueY = Math.min(height - 0.20, commercial ? 1.02 : 1.48);
+    const plaqueY = Math.min(height - 0.18, commercial ? 1.31 : 1.48);
     const nightlife = Boolean(business && lot.late && use === 'leisure');
     const hasOpenSign = posters && (use === 'retail' || nightlife);
     const frontAlongX = lot.face % 2 === 0;
@@ -286,6 +308,24 @@ export function towerGeometry(city = buildCity(), options = {}) {
       box(towerX, floorY + height + 0.83, z, 0.12, 0.16, 0.12, [0.32, 0.57, 0.96], floor, 1);
     } else if (kind === 'studio') {
       box(x, floorY + height + 0.14, z, width * 0.61, 0.25, depth * 0.25, [0.48, 0.66, 0.72], floor);
+    } else if (kind === 'townHall') {
+      box(x, floorY + height + 0.25, z, width * 0.35, 0.50, depth * 0.33, [0.72, 0.66, 0.57], floor);
+      box(x, floorY + height + 0.52, z, width * 0.42, 0.10, depth * 0.40, [0.37, 0.56, 0.53], floor);
+      box(x, floorY + height + 0.68, z, 0.04, 0.30, 0.04, bladeSteel, floor);
+    } else if (kind === 'electrical' || kind === 'waterWorks') {
+      const water = kind === 'waterWorks';
+      for (const side of [-1, 1]) {
+        const tankX = x + side * width * 0.24;
+        const tankWidth = width * 0.33;
+        box(tankX, floorY + height + 0.22, z, tankWidth, 0.44, depth * 0.52, machineSteel, floor);
+        box(tankX, floorY + height + 0.46, z, tankWidth * 1.05, 0.08, depth * 0.55, bladeSteel, floor);
+        for (let band = 0; band < 3; band++) {
+          box(tankX, floorY + height + 0.14 + band * 0.12, z, tankWidth * 1.10, 0.042, depth * 0.55,
+            water ? [0.28, 0.67, 0.73] : machineDark, floor);
+        }
+        if (!water) box(tankX, floorY + height + 0.60, z, 0.065, 0.24, 0.065, outerGlow, floor);
+      }
+      if (water) box(x, floorY + height + 0.34, z, width * 0.30, 0.08, 0.08, cyanSignal, floor);
     }
     const roofRise = Math.max(variant === 1 ? 0.225 : 0.047, kind === 'cafe' ? 0.125 : kind === 'market' ? 0.13 : 0);
     if (height + roofRise + 0.48 < floorHeight - 0.24 && !['police', 'bakery'].includes(kind) &&
@@ -293,6 +333,7 @@ export function towerGeometry(city = buildCity(), options = {}) {
       addRoofEquipment(lot, floorY + height + roofRise, variant === 1);
     }
 
+    const rows = dwellingFloors(lot).length || (height > 2.1 || (height > 1.73 && signatureHeight === undefined) ? 2 : 1);
     for (let side = 0; side < 4; side++) {
       const alongX = side % 2 === 0;
       const sign = side === 0 || side === 3 ? -1 : 1;
@@ -307,9 +348,16 @@ export function towerGeometry(city = buildCity(), options = {}) {
       const standardBay = kind === 'market' || kind === 'studio' ? 1 : commercial ? 0.62 : 0.53;
       const bayWidth = standardBay * [1, 0.83, 1.14, 1.27][variant];
       const isFront = side === lot.face;
+      // Fit normalized Sculta parts to the actual lot and its door clearance.
+      for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kit)){
+        if(/^(pier|base|cap)/.test(id)){
+          face(a*span,b*height,c,w*span,h*height,d,rgb);
+        }else if(id==='eave'||id==='lip'){
+          face(a*span,height+b,c,w*span,h,d,rgb);
+        }
+      }
       const bays = (isFront ? frontBays[kind] : undefined) ?? Math.max(2, Math.floor(span / bayWidth));
       const pitch = span / (bays + 0.44);
-      const rows = height > 2.1 || (height > 1.73 && signatureHeight === undefined) ? 2 : 1;
       for (let row = 0; row < rows; row++) {
         const displayRow = commercial && row === 0;
         const y = displayRow ? Math.min(height * 0.34, 0.64) : height * (rows === 1 ? 0.51 : 0.32 + row * 0.37);
@@ -323,7 +371,8 @@ export function towerGeometry(city = buildCity(), options = {}) {
           }
           const key = (lot.id * 47 + side * 19 + bay * 13 + row * 29 + floor * 7) % warmGlass.length;
           const shift = ((lot.id * 3 + bay * 5 + row) % 7) * 0.03;
-          const tint = warmGlass[key].map((channel, index) => Math.min(1, Math.max(0.05, channel + (index === key % 3 ? shift : -shift * 0.5))));
+          const glass = key%4===0 ? [1,.71,.38] : [.23,.38,.45];
+          const tint = glass.map((v,i)=>v*.83+warmGlass[key][i]*.17+shift*.14);
           const paneWidth = pitch * (kind === 'cafe' || kind === 'market' ? 0.76 : kind === 'bar' || kind === 'books' ? 0.49 : variant === 3 ? 0.70 : 0.63);
           const openPane = hasOpenSign && side === lot.face && displayRow && bay === 0;
           if (isFront && !openPane && y - windowH / 2 < doorHeight &&
@@ -346,7 +395,20 @@ export function towerGeometry(city = buildCity(), options = {}) {
             face(offset + readingDirection * paneWidth * 0.18, y - windowH * 0.06, 0.070,
               paneWidth * 0.22, windowH * 0.06, 0.010, [0.88, 0.88, 0.84], material);
           } else {
-            face(offset, y, 0.039, paneWidth, windowH, 0.024, tint, key % 5 === 0 ? 0 : 1);
+            face(offset, y, 0.039, paneWidth, windowH, 0.024, tint, key % 4 === 0 ? 1 : 0);
+            for(const [a,b,c,w,h,d,...rgb] of [kit.sill,kit.rail]){
+              face(offset+a*pitch,y+b*windowH,c,pitch*w,h,d,rgb);
+            }
+            if(paneWidth>.31)face(offset,y,.063,.019,windowH,.024,kit.rail.slice(6));
+            if (!isFront && row===0 && (kind==='bakery'||kind==='cafe'||kind==='restaurant'||kind==='hotel')) {
+              for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kits.windowbox)){
+                const lateral=offset+a*pitch, front=sign*(base+c);
+                if(id.startsWith('leaf')){
+                  sculpt(data,x+(alongX?lateral:front),floorY+y-windowH*.52+b,z+(alongX?front:lateral),
+                    alongX?w*pitch:d,h,alongX?d:w*pitch,rgb,floor);
+                }else face(lateral,y-windowH*.52+b,c,w*pitch,h,d,rgb);
+              }
+            }
             if ((use === 'housing' || use === 'office') && key % 3 === 0) {
               const cloth = [[0.76, 0.54, 0.50], [0.58, 0.70, 0.68], [0.82, 0.72, 0.55]][(lot.id + bay + row) % 3];
               for (const direction of [-1, 1]) {
@@ -388,6 +450,106 @@ export function towerGeometry(city = buildCity(), options = {}) {
         }
       }
       if (side === lot.face) {
+        // Give each frontage a silhouette that reads from the promenade and above.
+        const stone = [0.93, 0.81, 0.62], brass = [1, 0.62, 0.22];
+        const ink = [0.13, 0.21, 0.26], jade = [0.19, 0.55, 0.46];
+        const roof = height + roofRise;
+        const room = floorHeight - 0.14 - roof;
+        const ridge = (offset, y, w, h, d, tint) => face(offset, roof + y, -base, w, h, d, tint);
+        const theatre = ['theatre', 'casino', 'arcade', 'bar'].includes(kind);
+        const care = ['hospital', 'clinic', 'pharmacy'].includes(kind);
+        const gable = ['home', 'rowhouse', 'bakery', 'hostel', 'restaurant'].includes(kind);
+        const glass = ['studio', 'studios', 'lofts', 'gallery', 'gym', 'office'].includes(kind);
+        if (gable && room > 0.22) {
+          const count = kind === 'rowhouse' ? 2 : 1;
+          const step = Math.min(0.08, room / 7);
+          const tile = kind === 'restaurant' ? jade : kind === 'home' ? ink : [0.63, 0.22, 0.13];
+          for (let j = 0; j < count; j++) {
+            const offset = ((j + 0.5) / count - 0.5) * span;
+            const run=span/count*.52,rise=step*5.7;
+            ridge(offset,-roofRise/2,span/count,roofRise,base*2,wall);
+            for(const side of [-1,1]){
+              const slope=-side*rise/run;
+              ridge(offset+side*run/2,rise/2,run,.082,base*2+.14,tile);
+              data[data.length-1]=(alongX?4:8)+slope;
+              for(let row=1;row<=4;row++){
+                ridge(offset+side*run*row/5,rise*(1-row/5)+.053,.041,.039,base*2+.15,tile.map(v=>v*1.18));
+              }
+            }
+            ridge(offset,rise+.035,.108,.10,base*2+.18,kit.eave.slice(6));
+            for(let i=0;i<7;i++){
+              const h=rise*(1-i/7);
+              ridge(offset,h/2,run*2*(i+.52)/7,h,base*2,wall);
+            }
+          }
+        } else if (glass && room > 0.11) {
+          const rise = Math.min(room, 0.34);
+          const count = kind === 'office' ? 1 : 3;
+          for (let i = 0; i < count; i++) {
+            const offset = ((i + 0.5) / count - 0.5) * span;
+            ridge(offset, rise / 2, span * 0.74 / count, rise, base * 1.54, [0.34, 0.67, 0.73]);
+            ridge(offset, rise, span * 0.80 / count, 0.045, base * 1.60, ink);
+          }
+        } else if (['cafe','market','flats','condo','hotel','motel'].includes(kind) && room > 0.16) {
+          for (const edge of [-1,1]) {
+            ridge(span * edge * 0.38, 0.05, span * 0.16, 0.10, base * 1.74, stone);
+            for (let j = -2; j <= 2; j++) {
+              const h = Math.min(room - 0.1, j % 2 ? 0.13 : 0.22);
+              face(span * edge * 0.38, roof + 0.1 + h / 2, base * (j * 0.33 - 1),
+                span * 0.14, h, base * 0.32, j % 2 ? jade : [0.48,0.67,0.26]);
+            }
+          }
+        }
+        if (care) {
+          const mint = kind === 'pharmacy' ? jade : [0.84,0.29,0.22];
+          face(-span * 0.29, height - 0.14, 0.09, 0.54, 0.54, 0.16, ink);
+          for (const w of [0.13,0.4]) face(-span * 0.29, height - 0.14, 0.18, w, 0.53-w, 0.04, mint);
+        } else if (theatre) {
+          const neon = kind === 'arcade' ? [0.25,0.96,0.91] : [1,0.36,0.42];
+          const y = height - 0.06;
+          face(0, y, 0.13, span, 0.22, 0.28, ink);
+          for (const edge of [-1,1]) face(0, y+edge*0.103, 0.28, span, 0.034, 0.04, neon);
+          for (let i=-5;i<=5;i++) face(span*i*0.085,y,0.29,0.055,0.055,0.05,brass);
+          for (let i=-2;i<=2;i++) {
+            const h = Math.min(0.38, floorHeight-y-0.12)*(1-Math.abs(i)*0.27);
+            face(i*0.12,y+h/2,0.09,0.11,h,0.11,i%2 ? ink : neon);
+          }
+        } else if (['townHall','hotel','police','office'].includes(kind)) {
+          for (const edge of [-1,1]) {
+            face(edge*span*0.46,height/2,0.064,0.10,height,0.13,stone);
+            face(edge*span*0.46,height-0.12,0.08,0.16,0.12,0.18,brass);
+          }
+        } else if (['shop','salon','textiles','furniture','market','cafe'].includes(kind)) {
+          const paint = {shop:brass,salon:[0.96,0.47,0.51],textiles:[0.62,0.42,0.77],
+            furniture:[0.72,0.39,0.18],market:jade,cafe:ink}[kind];
+          const y = height - 0.07;
+          face(-span*0.38,y,0.19,0.07,0.07,0.38,ink);
+          for(let j=0;j<4;j++) face(-span*0.38,y-0.10-j*0.085,0.24,0.09,0.085,0.27,j%2 ? stone : paint);
+        }
+        if (kind === 'condo' || kind === 'hotel') {
+          for (const row of [0.52, 0.77]) {
+            const balconyWidth = span * (kind === 'condo' ? 0.74 : 0.43);
+            const y = height * row;
+            face(0, y, 0.13, balconyWidth, 0.075, 0.30, trim);
+            face(0, y + 0.14, 0.25, balconyWidth, 0.045, 0.04, bladeSteel);
+            for (const post of [-0.47, 0, 0.47]) {
+              face(post * balconyWidth, y + 0.07, 0.25, 0.032, 0.15, 0.036, bladeSteel);
+            }
+          }
+        } else if (kind === 'motel' || kind === 'hostel' || kind === 'casino' || kind === 'restaurant') {
+          const canopyColor = business[2];
+          const canopyY = kind === 'motel' ? 0.91 : 1.28;
+          face(0, canopyY, 0.18, span * 0.88, 0.10, 0.38, canopyColor);
+          for (const post of [-0.39, 0.39]) {
+            face(span * post, kind === 'casino' ? canopyY - 0.11 : canopyY * 0.5, 0.30, 0.055,
+              kind === 'casino' ? 0.065 : canopyY, 0.055, canopyColor, kind === 'casino' ? 1 : 0);
+          }
+        } else if (kind === 'townHall') {
+          for (const post of [-0.38, -0.22, 0.38]) {
+            face(span * post, 0.61, 0.10, 0.09, 1.17, 0.13, [0.74, 0.70, 0.61]);
+          }
+          face(0, 1.22, 0.10, span * 0.91, 0.10, 0.17, trim);
+        }
         if (kind === 'books' || kind === 'bar') {
           const pilasterHeight = kind === 'books' ? height - 0.12 : height - 0.31;
           for (const side of [-1, 1]) {
@@ -408,14 +570,29 @@ export function towerGeometry(city = buildCity(), options = {}) {
         face(doorOffset, 0.856, 0.035, doorWidth + 0.11, 0.075, 0.10, trim);
         face(doorOffset, 0.881, 0.094, 0.10, 0.052, 0.05, nightlife ? business[2] : outerGlow, 1);
         if (business) {
-          const [label, , trimColor] = business;
+          const [, , trimColor] = business;
+          const label = kind==='bakery'?'BAKERY':business[0];
           const plaqueWidth = Math.min(2.0, span * 0.89);
           const cell = Math.min(0.060, plaqueWidth / (label.length * 4 + 1));
           const style = ['bakery', 'books', 'theatre', 'textiles', 'furniture'].includes(kind) ? 'serif'
             : nightlife || ['salon', 'cafe', 'arcade'].includes(kind) ? 'italic' : 'block';
           const letterHeight = Math.min(1.64, 0.051 / cell);
           const ink = style === 'italic' ? [0.99, 0.74, 0.92] : [0.98, 0.91, 0.67];
-          face(0, plaqueY, 0.085, plaqueWidth, 0.32, 0.072, [0.09, 0.10, 0.15]);
+          for(const [a,b,c,w,h,d,...rgb] of [kit.plaque,kit.line0,kit.line1]){
+            face(a*plaqueWidth,plaqueY+b,c,w*plaqueWidth,h,d,rgb);
+          }
+          if(kind==='bakery'){
+            for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kits.bakery)){
+              if(!/^(shelf|loaf)/.test(id))continue;
+              if(id.startsWith('shelf'))face(a*span/1.9,b,c-1.79,w*span/1.9,h,d,rgb);
+              else {
+                const offset=a*span/1.9, push=sign*(base+c-1.79);
+                const length=w*span/1.9;
+                sculpt(data,x+(alongX?offset:push),floorY+b,z+(alongX?push:offset),
+                  alongX?length:d,h,alongX?d:length,rgb,floor);
+              }
+            }
+          }
           letterPixels(label, cell, (offset, y, glyphWidth, glyphHeight) => {
             face(readingDirection * offset, plaqueY + y * letterHeight, 0.130,
               cell * glyphWidth * 1.03, cell * glyphHeight * letterHeight, 0.017, ink, signLetterMaterial);
@@ -489,33 +666,47 @@ export function towerGeometry(city = buildCity(), options = {}) {
         }
       }
       if (commercial && side === lot.face) {
-        const awningY = business ? Math.max(plaqueY + 0.22, Math.min(height * 0.83, 1.28)) : Math.min(height * 0.83, 1.28);
-        const cloth = business?.[2] ?? (use === 'leisure' ? [0.26, 0.51, 0.46] : awning);
-        const canopyWidth = Math.min(span * 0.85, 2.3);
-        if (kind === 'bakery' || (variant === 0 && signatureHeight === undefined)) {
-          const stripeWidth = canopyWidth / 8;
-          for (let stripe = 0; stripe < 8; stripe++) {
-            face((stripe - 3.5) * stripeWidth, awningY, 0.14, stripeWidth, 0.054, 0.28,
-              stripe % 2 ? [0.82, 0.69, 0.49] : cloth);
-          }
-        } else {
-          const overhang = kind === 'market' ? 0.28 : kind === 'cafe' ? 0.34 : kind === 'books' ? 0.09 : [0.19, 0.22, 0.12, 0.30][variant];
-          face(0, awningY, overhang / 2, canopyWidth, kind === 'bar' ? 0.125 : variant === 2 ? 0.083 : 0.055, overhang, cloth);
-          if (kind === 'cafe') {
-            for (const side of [-1, 1]) {
-              face(side * canopyWidth * 0.45, awningY / 2, overhang - 0.027, 0.043, awningY, 0.043, trim);
-            }
-          }
-          if (variant === 3) {
-            face(0, awningY - 0.036, overhang, canopyWidth, 0.07, 0.036, trim);
-          }
+        const awningY = business ? Math.max(.975,plaqueY-.21) : Math.min(height*.83,1.28);
+        const canopyWidth=Math.min(span*.89,2.55);
+        for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kit)){
+          if(!/^(awning|hem|bulb)/.test(id))continue;
+          face(a*canopyWidth,awningY+b,c,w*canopyWidth,h,d,rgb,id.startsWith('bulb')?1:0);
         }
       }
     }
     if (lot.weave && lot.id % 5 === 0) addWeave(lot, floor, floorY, wall);
   }
 
+  function addBaseballDiamond(lot, floorY) {
+    const { x, z, width, depth, floor, field } = lot;
+    const size = Math.min(field.width, field.depth);
+    const infieldZ = z + field.depth * 0.08;
+    const dirt = [0.67, 0.42, 0.25];
+    const chalk = [0.92, 0.92, 0.81];
+    box(x, floorY + 0.01, z, width, 0.02, depth, [0.25, 0.46, 0.28], floor, sportsSurfaceMaterial);
+    for (let step = -7; step <= 7; step++) {
+      box(x, floorY + 0.024, infieldZ + step * size * 0.05,
+        size * (0.78 - Math.abs(step) * 0.10), 0.012, size * 0.05, dirt, floor);
+    }
+    for (const [dx, dz] of [[0, 0.36], [-0.36, 0], [0, -0.36], [0.36, 0]]) {
+      box(x + dx * size, floorY + 0.038, infieldZ + dz * size, size * 0.08, 0.025, size * 0.08, chalk, floor);
+    }
+    box(x, floorY + 0.044, infieldZ, size * 0.14, 0.04, size * 0.12, [0.76, 0.51, 0.33], floor);
+    const backstop = z + field.depth * 0.48;
+    for (const post of [-0.30, 0, 0.30]) {
+      box(x + post * size, floorY + 0.23, backstop, 0.042, 0.46, 0.042, machineSteel, floor);
+    }
+    for (const rail of [0.12, 0.26, 0.42]) {
+      box(x, floorY + rail, backstop, size * 0.60, 0.022, 0.022, bladeSteel, floor);
+    }
+  }
+
   function addSportsGround(lot, floorY) {
+    for(const side of [-1,1])lantern(lot.x+side*(lot.width/2-.13),floorY,lot.z-lot.depth/2+.13,lot.floor);
+    if (lot.kind === 'baseball') {
+      addBaseballDiamond(lot, floorY);
+      return;
+    }
     const { x, z, floor, width, depth, field } = lot;
     const tennis = lot.kind === 'tennis';
     const surface = tennis ? [0.24, 0.45, 0.62] : [0.27, 0.49, 0.27];
@@ -561,7 +752,7 @@ export function towerGeometry(city = buildCity(), options = {}) {
       for (let strand = -10; strand <= 10; strand++) {
         box(field.x + strand * netWidth / 22, floorY + 0.22, z, 0.011, 0.35, 0.013, stripe, floor);
       }
-      for (const [row, top] of bleacherHeights.entries()) {
+      for (const [row, top] of (lot.publicGround ? bleacherHeights : []).entries()) {
         const rowX = x + width * (0.24 + row * 0.115);
         for (const end of [-1, 1]) {
           box(rowX, floorY + top / 2, z + end * 0.64, 0.10, top, 0.075, machineDark, floor);
@@ -570,9 +761,10 @@ export function towerGeometry(city = buildCity(), options = {}) {
       }
     } else {
       mark(0, 0, halfX * 2, 0.034);
+      const radius = Math.min(0.51, halfX * 0.56, halfZ * 0.56);
       for (let segment = 0; segment < 40; segment++) {
         const angle = segment * Math.PI / 20;
-        mark(Math.cos(angle) * 0.51, Math.sin(angle) * 0.51, 0.078, 0.078);
+        mark(Math.cos(angle) * radius, Math.sin(angle) * radius, 0.078, 0.078);
       }
       mark(0, 0, 0.11, 0.11);
     }
@@ -580,24 +772,26 @@ export function towerGeometry(city = buildCity(), options = {}) {
       for (const end of [-1, 1]) {
         const poleX = lot.x + side * lot.width * 0.46;
         const poleZ = z + end * depth * 0.44;
-        box(poleX, floorY + 0.94, poleZ, 0.055, 1.88, 0.055, machineSteel, floor);
-        box(poleX - side * 0.075, floorY + 1.85, poleZ, 0.28, 0.15, 0.13, machineDark, floor);
-        box(poleX - side * 0.075, floorY + 1.82, poleZ - end * 0.072, 0.24, 0.088, 0.024,
-          [1.0, 0.93, 0.74], floor, floodlightMaterial);
+        for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kits.floodlight)){
+          box(poleX+a*side,floorY+b,poleZ+c*end,w,h,d,rgb,floor,id.startsWith('beam')?floodlightMaterial:0);
+        }
       }
     }
   }
 
   function tree(x, y, z, size, floor, variant = 0) {
-    const leaf = variant % 4 === 0 ? [0.57, 0.31, 0.33] : foliage;
-    box(x, y + 0.11 * size, z, 0.61 * size, 0.22 * size, 0.61 * size, [0.44, 0.29, 0.21], floor);
-    box(x, y + 0.62 * size, z, 0.11 * size, 0.90 * size, 0.11 * size, hem, floor);
-    for (const [dx, lift, dz, span, shade] of [
-      [0, 1.24, 0, 0.64, 1.10], [-0.26, 1.05, 0.05, 0.52, 0.86],
-      [0.26, 1.06, -0.08, 0.54, 0.96], [0.02, 1.03, 0.23, 0.51, 0.78],
-    ]) {
-      box(x + dx * size, y + lift * size, z + dz * size,
-        span * size, span * size, span * size, leaf.map(value => value * shade), floor);
+    for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kits.tree)){
+      const crown=id.startsWith('leaf');
+      const color=crown && variant%4===0 ? [rgb[1]*1.28,rgb[0]*.67,rgb[1]*.84] : rgb;
+      const args=[x+a*size,y+b*size,z+c*size,w*size,h*size,d*size,color,floor];
+      if(crown || id==='pot')sculpt(data,...args);
+      else box(...args);
+    }
+  }
+
+  function lantern(x,y,z,floor) {
+    for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kits.lantern)){
+      box(x+a,y+b,z+c,w,h,d,rgb,floor,id==='lamp'?1:0);
     }
   }
 
@@ -634,15 +828,15 @@ export function towerGeometry(city = buildCity(), options = {}) {
     const outward = lot.face === 2 ? 1 : -1;
     box(x, floorY - 0.01, z, width * 0.98, 0.033, depth * 0.98, [0.52, 0.37, 0.29], floor, pathMaterial.flagstone);
     for (const { x: tableX, z: tableZ, chair } of patioFurniture(lot)) {
-      box(tableX, floorY + 0.40, tableZ, 0.46, 0.06, 0.39, hem, floor);
-      snowOn(tableX, floorY + 0.432, tableZ, 0.46, 0.39, floor, 0.06);
-      box(tableX, floorY + 0.20, tableZ, 0.08, 0.40, 0.08, beam, floor);
-      box(tableX, floorY + 0.47, tableZ, 0.075, 0.08, 0.075, outerGlow, floor, 1);
+      for(const [a,b,c,w,h,d,...rgb] of Object.values(kits.table)){
+        box(tableX+a,floorY+b,tableZ+c,w,h,d,rgb,floor);
+      }
+      snowOn(tableX,floorY+.44,tableZ,.46,.39,floor,.06);
       for (const side of [-1, 1]) {
         const chairZ = side === outward ? chair.z : 2 * tableZ - chair.z;
-        box(tableX, floorY + 0.12, chairZ, 0.08, 0.23, 0.08, beam, floor);
-        box(tableX, floorY + 0.24, chairZ, 0.24, 0.045, 0.23, hem, floor);
-        box(tableX, floorY + 0.34, chairZ + side * 0.11, 0.23, 0.22, 0.038, hem, floor);
+        for(const [a,b,c,w,h,d,...rgb] of Object.values(kits.chair)){
+          box(tableX+a,floorY+b,chairZ+side*c,w,h,d,rgb,floor);
+        }
       }
     }
     const lanternX = x + Math.sign(x) * width * 0.34;
@@ -666,9 +860,7 @@ export function towerGeometry(city = buildCity(), options = {}) {
     } else if (lot.kind !== 'lookout' && lot.kind !== 'sunDeck') {
       tree(lanternX, floorY, z + outward * depth * 0.33, lot.kind === 'orchard' ? 0.85 : 0.60, floor, lot.id);
     }
-    box(lanternX, floorY + 0.54, lanternZ, 0.045, 1.08, 0.045, lampPost, floor);
-    box(lanternX, floorY + 1.08, lanternZ, 0.13, 0.16, 0.13, outerGlow, floor, 1);
-    box(lanternX, floorY + 1.18, lanternZ, 0.18, 0.045, 0.18, lampPost, floor);
+    lantern(lanternX,floorY,lanternZ,floor);
     const fence = (alongX, start, end, cross) => {
       const length = end - start;
       if (length <= 0.07) return;
@@ -791,11 +983,10 @@ export function towerGeometry(city = buildCity(), options = {}) {
       fence(false, -edgeZ, edgeZ, side * edgeX);
       const benchX = x + side * edgeX * 0.65;
       const benchZ = z + gateSide * edgeZ * 0.68;
-      box(benchX, floorY + 0.22, benchZ, 0.67, 0.055, 0.25, hem, floor);
-      box(benchX, floorY + 0.34, benchZ + gateSide * 0.11, 0.67, 0.22, 0.036, hem, floor);
-      box(benchX, floorY + 0.10, benchZ, 0.57, 0.20, 0.058, beam, floor);
-      box(x + side * 0.53, floorY + 0.57, z + gateSide * edgeZ, 0.065, 1.14, 0.065, lampPost, floor);
-      box(x + side * 0.53, floorY + 1.13, z + gateSide * edgeZ, 0.14, 0.13, 0.14, outerGlow, floor, 1);
+      for(const [a,b,c,w,h,d,...rgb] of Object.values(kits.bench)){
+        box(benchX+a,floorY+b,benchZ+c*gateSide,w,h,d,rgb,floor);
+      }
+      lantern(x+side*.53,floorY+.078,z+gateSide*edgeZ,floor);
     }
     const signZ = z + gateSide * (edgeZ + 0.03);
     box(x, floorY + 1.06, signZ, 1.30, 0.27, 0.06, [0.11, 0.19, 0.14], floor);
@@ -837,11 +1028,11 @@ export function towerGeometry(city = buildCity(), options = {}) {
     }
   }
 
-  addSkyline();
+  if (options.includeSkyline !== false) addSkyline();
 
   for (const floorPlan of city.floors) {
     const floor = floorPlan.index;
-    if (floor >= openFloors) continue;
+    if (floor >= openFloors || (options.onlyLot && options.onlyLot.floor !== floor)) continue;
     const floorY = floorPlan.y;
     const accent = colors[floor % colors.length];
     const halfWalk = floorPlan.walkWidth / 2;
@@ -918,10 +1109,9 @@ export function towerGeometry(city = buildCity(), options = {}) {
         const terrace = floorPlan.terrace || floorPlan.roofGarden || floor === 0;
         if ((i + side) % 2 === 0) {
           const atRail = edge - 0.14;
-          onSide(offset, 0.55, atRail, 0.038, 1.10, 0.038, lampPost);
-          onSide(offset, 1.02, atRail, 0.15, 0.038, 0.15, lampPost);
-          onSide(offset, 1.10, atRail, 0.12, 0.145, 0.12, outerGlow, 1);
-          onSide(offset, 1.19, atRail, 0.18, 0.043, 0.18, lampPost);
+          for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kits.lantern)){
+            onSide(offset+a,b,atRail+c,w,h,d,rgb,id==='lamp'?1:0);
+          }
         } else if (terrace && (i + side) % 4 === 1) {
           const nook = edge - 0.32;
           onSide(offset, 0.19, nook, 0.065, 0.38, 0.065, lampPost);
@@ -957,7 +1147,10 @@ export function towerGeometry(city = buildCity(), options = {}) {
 
     addRails(floor, floorY, outerX, outerZ);
 
+    // Allow the storyboard to frame one plot with its own venue props.
+    const plotStart = data.length;
     for (const lot of floorPlan.lots) {
+      if (options.onlyLot && lot !== options.onlyLot) continue;
       const picked = selectedLot && selectedLot.floor === floor && selectedLot.id === lot.id;
       if (lot.dogPark) addDogPark(lot.dogPark, floorY);
       if (lot.parkOwner != null) continue;
@@ -1003,10 +1196,12 @@ export function towerGeometry(city = buildCity(), options = {}) {
       }
     }
     for (const venue of floorPlan.venues) {
+      if (options.onlyLot && venue.lotId !== options.onlyLot.id) continue;
       const lot = floorPlan.lots.find(entry => entry.id === venue.lotId);
       if (lot && (lot.built === false || lot.parkOwner != null)) continue;
       addVenueProp(venue, floor, floorY);
     }
+    if (options.onlyLot?.floor === floor) return new Float32Array(data.slice(plotStart));
     for (const elev of showElevators ? elevators : []) {
       if (!servesFloor(elev, floor)) continue;
       const edge = elevatorSize / 2;
@@ -1027,7 +1222,6 @@ export function towerGeometry(city = buildCity(), options = {}) {
       }
       at(0, floorY + floorHeight / 2, edge, elevatorSize, floorHeight, 0.022, glass, floor, 3);
       at(0, floorY + 2.21, -edge, elevatorSize, 0.13, 0.10, steel, floor);
-      at(0, floorY + 2.21, -edge - 0.061, 0.25, 0.05, 0.022, [0.99, 0.72, 0.40], floor, 1);
     }
     if (floorPlan.terrace || floorPlan.roofGarden) {
       for (const sign of [-1, 1]) {
@@ -1048,6 +1242,13 @@ export function towerGeometry(city = buildCity(), options = {}) {
 
 function mix(a, b, t) {
   return a + (b - a) * t;
+}
+
+// The last float carries either a bevel batch and heading, or roof slope.
+function sculpt(data,x,y,z,w,h,d,color,floor,heading=0) {
+  for(let batch=0;batch<4;batch++){
+    data.push(x,y,z,floor,w,h,d,0,...color,-(batch*10+1.5+heading/6.4));
+  }
 }
 
 function instanceWriter(data) {
@@ -1086,28 +1287,17 @@ export function cityEventMesh(pets, fire, effects, time, parks = []) {
   for (const pet of [...pets, ...playing]) {
     const cat = pet.kind === 'cat';
     const scale = cat ? 0.77 : 1;
-    const fur = cat ? [0.81, 0.56, 0.34] : [0.61, 0.46, 0.34];
-    const paw = [0.35, 0.28, 0.24];
-    const collar = pet.loose ? [0.96, 0.59, 0.20] : [0.34, 0.79, 0.70];
-    const alongX = Math.abs(pet.dx) > Math.abs(pet.dz);
-    const part = (ahead, height, aside, length, h, width, color, material = 0) => {
-      box(pet.x + (ahead * pet.dx - aside * pet.dz) * scale, pet.y + height * scale,
-        pet.z + (ahead * pet.dz + aside * pet.dx) * scale,
-        (alongX ? length : width) * scale, h * scale, (alongX ? width : length) * scale, color, pet.floor, material);
-    };
-    part(0, 0.155, 0, 0.27, 0.115, 0.14, fur);
-    part(0.135, 0.184, 0, 0.033, 0.104, 0.15, collar, pet.loose ? 1 : 0);
-    part(0.185, 0.218, 0, 0.13, 0.105, 0.118, fur);
-    part(0.253, 0.20, 0, 0.065, 0.054, 0.074, paw);
-    for (const side of [-1, 1]) {
-      part(0.164, cat ? 0.287 : 0.207, side * 0.055, 0.045, cat ? 0.073 : 0.105, cat ? 0.036 : 0.026, paw);
-      for (const leg of [-1, 1]) {
-        const swing = Math.sin(time * (pet.loose ? 19 : 10) + pet.id + side * leg * 1.7) * 0.039;
-        part(leg * 0.093 + swing, 0.066 + Math.max(0, swing) * 0.58, side * 0.051,
-          0.043, 0.116, 0.040, paw);
-      }
+    const heading = Math.atan2(pet.dz, pet.dx);
+    const dx = Math.cos(heading), dz = Math.sin(heading);
+    const stride = Math.sin(time * (pet.loose ? 19 : 10) + pet.id);
+    for (const [name,[x,y,z,w,h,d,...color]] of Object.entries(cat ? kits.cat : kits.dog)) {
+      const swing = name.startsWith('pawA') ? stride : name.startsWith('pawB') ? -stride : 0;
+      const wag = name.startsWith('tail') ? Math.sin(time * 8 + pet.id) * (name==='tailTip' ? .031 : .014) : 0;
+      const a=x+swing*.035, b=z+wag;
+      sculpt(data,pet.x+(a*dx-b*dz)*scale,pet.y+(y+Math.max(0,swing)*.021)*scale,
+        pet.z+(a*dz+b*dx)*scale,w*scale,h*scale,d*scale,
+        pet.loose && name==='collar' ? [1,.47,.05] : color,pet.floor,heading);
     }
-    part(-0.179, cat ? 0.224 : 0.192, Math.sin(time * 8 + pet.id) * 0.021, 0.11, cat ? 0.09 : 0.04, 0.038, fur);
     if (!pet.loose && pet.owner) {
       const leashX = pet.x + pet.dx * 0.10;
       const leashZ = pet.z + pet.dz * 0.10;
@@ -1118,17 +1308,21 @@ export function cityEventMesh(pets, fire, effects, time, parks = []) {
   if (fire) {
     const { lot } = fire;
     const base = lot.floor * floorHeight;
-    const strength = 1 - fire.hits * 0.22;
-    for (let i = 0; i < 12; i++) {
-      const x = lot.x + ((i * 7 % 11) / 10 - 0.5) * lot.width * 0.92;
-      const z = lot.z + ((i * 5 % 11) / 10 - 0.5) * lot.depth * 0.91;
+    const soaked = Math.min(1, fire.hits / waterHitsToSave);
+    const strength = Math.max(0.12, 1 - soaked * 0.88);
+    const flames = Math.max(1, Math.round(12 * strength));
+    for (let i = 0; i < flames; i++) {
+      const x = lot.x + ((i * 7 % 11) / 10 - 0.5) * lot.width * 0.92 * strength;
+      const z = lot.z + ((i * 5 % 11) / 10 - 0.5) * lot.depth * 0.91 * strength;
       const h = (0.37 + (Math.sin(time * (3.4 + i * 0.09) + i * 1.7) + 1) * 0.26) * strength;
-      const y = base + Math.min(lot.height, 2.15) + (i % 3 - 1) * 0.24;
-      box(x, y + h * 0.3, z, 0.23, h, 0.21, i % 3 === 0 ? [1.0, 0.74, 0.26] : [0.97, 0.32, 0.13], lot.floor, 1);
+      const y = base + Math.min(lot.height, 2.15) + (i % 3 - 1) * 0.24 * strength;
+      const w = 0.23 * (0.4 + 0.6 * strength);
+      box(x, y + h * 0.3, z, w, h, w * 0.9, i % 3 === 0 ? [1.0, 0.74, 0.26] : [0.97, 0.32, 0.13], lot.floor, 1);
       if (i % 2 === 0) {
         const smoke = (time * 0.59 + i * 0.31) % 1;
-        box(x - smoke * 0.31, y + 0.40 + smoke * 0.71, z + smoke * 0.23,
-          0.18 + smoke * 0.18, 0.15 + smoke * 0.13, 0.18 + smoke * 0.17, [0.24, 0.23, 0.27], lot.floor);
+        box(x - smoke * 0.31 * strength, y + 0.40 * strength + smoke * 0.71 * strength, z + smoke * 0.23,
+          (0.18 + smoke * 0.18) * strength, (0.15 + smoke * 0.13) * strength, (0.18 + smoke * 0.17) * strength,
+          [0.24, 0.23, 0.27], lot.floor);
       }
     }
   }
@@ -1146,11 +1340,13 @@ export function cityEventMesh(pets, fire, effects, time, parks = []) {
 }
 
 
-export function elevatorState(time, index) {
+export function elevatorState(time, index, openFloors = floorCount) {
   const dwell = elevatorDwell;
   const travel = 1.20 + index * 0.12;
   const period = dwell + travel;
-  const { bottom, top } = elevators[index];
+  const { bottom } = elevators[index];
+  const top = Math.min(elevators[index].top, openFloors - 1);
+  if (top <= bottom) return { height: bottom, floor: bottom, stop: dwell, doors: 0, direction: 0 };
   const span = top - bottom;
   const t = time + (index % 2) * span * period + Math.floor(index / 2) * 0.41;
   const step = Math.floor(t / period) % (2 * span);
@@ -1163,7 +1359,7 @@ export function elevatorState(time, index) {
     return k * k * (3 - 2 * k);
   };
   const height = mix(floor, next, smooth((stop - dwell) / travel));
-  const doors = Math.min(smooth(stop / 0.24), smooth((dwell - stop) / 0.27));
+  const doors = Math.min(smooth(stop / 0.34), smooth((dwell - stop) / 0.33));
   return { height, floor, stop, doors, direction: Math.sign(next - floor) };
 }
 
@@ -1173,33 +1369,77 @@ export function elevatorGeometry(states, openFloors = floorCount, enabled = true
   const writeSolid = instanceWriter(solid);
   const writeGlass = instanceWriter(glass);
   const cabIds = [];
-  const frame = [0.60, 0.42, 0.27];
+  const frame = kits.elevator.canopy.slice(6);
+  const bronze = kits.elevator.rim.slice(6);
+  const mint = [0.42, 0.99, 0.76];
   const light = [1, 0.84, 0.53];
   const tint = [0.67, 0.79, 0.77];
   const liveFloors = Math.max(1, Math.min(floorCount, openFloors));
   if (!enabled || liveFloors < 2) return { solid: new Float32Array(solid), glass: new Float32Array(glass), cabIds };
   for (const [index, elevator] of elevators.entries()) {
     const { bottom, top } = elevator;
-    if (bottom >= liveFloors) continue;
+    if (bottom + 1 >= liveFloors) continue;
     const box = elevatorBoxes(writeSolid, elevator);
     const pane = elevatorBoxes((...params) => { cabIds.push(index); writeGlass(...params); }, elevator);
     const gate = elevatorBoxes((...params) => { cabIds.push(-1); writeGlass(...params); }, elevator);
     const state = states[index];
     const floorTag = Math.round(state.height);
     const y = state.height * floorHeight;
-    box(0, y - 0.064, 0, 1.34, 0.13, 1.32, frame, floorTag);
-    box(0, y + 1.94, 0, 1.34, 0.14, 1.32, frame, floorTag);
-    box(0, y + 1.858, 0, 1.25, 0.043, 1.24, light, floorTag, 1);
+    const signal = state.doors > 0.94 ? mint : light;
+    for (let floor = bottom; floor <= Math.min(top, liveFloors - 1); floor++) {
+      const base = floor * floorHeight;
+      const here = Math.abs(state.height - floor) < 0.01;
+      const lamp = here ? signal : [0.32, 0.42, 0.46];
+      box(0, base + 2.11, -0.79, 1.58, 0.17, 0.12, frame, floor);
+      box(0, base + 2.045, -0.858, 1.51, 0.025, 0.023, bronze, floor);
+      box(0, base + 0.015, -0.745, 1.49, 0.03, 0.21, bronze, floor);
+      for (const side of [-1, 1]) {
+        box(side*0.764, base+1.02, -0.79, 0.065, 2.04, 0.11, frame, floor);
+        box(side*0.764, base+1.02, -0.855, 0.022, 2.00, 0.018, bronze, floor);
+        box(side*0.48, base+2.12, -0.86, 0.39, 0.038, 0.02, lamp, floor, here ? elevatorIndicator : 0);
+      }
+      // A three-step chevron points in the departing cab's direction.
+      for (const step of [-1, 0, 1]) {
+        const rise = (0.5 - Math.abs(step)) * state.direction * 0.043;
+        box(step*0.051, base+2.12+rise, -0.86, 0.053, 0.047, 0.021, lamp, floor, here ? elevatorIndicator : 0);
+      }
+    }
+    // Fit the Meridian assembly inside the existing landing gates.
+    // Keep the rear and upper door panels transparent for passenger visibility.
+    for(const [id,[a,b,c,w,h,d,...rgb]] of Object.entries(kits.elevator)){
+      if(/^(door|glass|rear$|backPanel|rib|floorNumber|dial)/.test(id))continue;
+      box(a*.88,y+b,-c*.84,w*.88,h,d*.84,rgb,floorTag,id==='ceiling'?1:0);
+    }
     pane(0, y + 0.94,  0.65, 1.26, 1.76, 0.024, tint, floorTag);
     for (const side of [-1, 1]) {
       pane(side * 0.65, y + 0.94, 0, 0.024, 1.76, 1.26, tint, floorTag);
-      for (const depth of [-0.65, 0.65]) box(side * 0.65, y + 0.94,  depth, 0.053, 1.87, 0.054, frame, floorTag);
-      const width = mix(0.64, 0.045, state.doors);
-      pane(side * (0.65 - width / 2), y + 0.94, - 0.654, width, 1.77, 0.024, tint, floorTag);
-      for (let floor = bottom; floor <= top; floor++) {
-        const entry = mix(0.74, 0.05, floor === state.floor ? state.doors : 0);
-        gate(side * (0.75 - entry / 2), floor * floorHeight + 1.04, - elevatorSize / 2,
-          entry, 1.95, 0.024, [0.45, 0.70, 0.78], floor);
+      box(side*.64,y+.47,0,.028,.037,1.19,bronze,floorTag);
+      box(side * 0.67, y + 1.92, 0, 0.025, 0.05, 0.96, signal, floorTag, elevatorIndicator);
+      // Three rigid leaves per side telescope into separate tracks.
+      for (let leaf = 0; leaf < 3; leaf++) {
+        const across = side * mix(0.107 + leaf * 0.214, 0.544, state.doors);
+        const depth = -0.685 + leaf * 0.031;
+        pane(across, y + 0.94, depth, 0.214, 1.81, 0.021, tint, floorTag);
+        box(across - side * 0.098, y + 0.94, depth, 0.018, 1.81, 0.027, bronze, floorTag);
+        box(across, y + 0.47, depth, 0.214, 0.034, 0.026, bronze, floorTag);
+        box(across,y+.245,depth,.212,.42,.027,frame,floorTag);
+        box(across,y+.24,depth-.014,.019,.31,.002,bronze,floorTag);
+      }
+      for (let floor = bottom; floor <= Math.min(top, liveFloors - 1); floor++) {
+        const opening = floor === state.floor ? state.doors : 0;
+        const base = floor * floorHeight;
+        for (let leaf = 0; leaf < 3; leaf++) {
+          const across = side * mix(0.125 + leaf * 0.25, 0.625, opening);
+          const depth = -elevatorSize / 2 + leaf * 0.03;
+          gate(across, base + 1.04, depth, 0.25, 1.95, 0.022, [0.45, 0.70, 0.78], floor);
+          box(across, base + 0.28, depth, 0.247, 0.43, 0.026, frame, floor);
+          box(across,base+.28,depth-.014,.023,.31,.002,bronze,floor);
+          box(across,base+.49,depth-.014,.245,.027,.002,bronze,floor);
+          box(across, base + 1.86, depth, 0.247, 0.31, 0.026, frame, floor);
+          box(across - side * 0.11, base + 1.04, depth, 0.028, 1.96, 0.029, bronze, floor);
+        }
+        box(side * (0.025 + opening * 0.5), base + 1.07, -0.796,
+          0.023, 0.4, 0.024, opening > 0.94 ? mint : light, floor, elevatorIndicator);
       }
     }
   }

@@ -1,0 +1,156 @@
+﻿<!doctype html><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#15262f;color:#f4e9cf;font:12px system-ui;overflow:hidden}
+canvas{display:block;width:100%;height:calc(100vh - 42px);touch-action:none;cursor:grab;background:radial-gradient(ellipse at bottom,#567678,#203340 78%)}
+canvas:active{cursor:grabbing}footer{display:flex;height:42px;align-items:center;gap:4px;padding:5px}
+button,select{border:1px solid #49616b;border-radius:5px;background:#243b47;color:inherit;font:inherit;cursor:pointer;padding:5px;min-width:0}
+select{flex:1}button:hover{background:#45616b}#names{position:absolute;left:0;right:0;bottom:48px;display:flex;pointer-events:none}
+#names div{text-align:center;flex:1;font-size:13px}b{color:#ffcf78}small{display:block;font-size:11px}
+#hint{position:absolute;top:9px;left:10px;color:#ffda91;pointer-events:none;font:bold 10px monospace;letter-spacing:1px}
+#info{position:absolute;right:10px;top:9px;font:11px monospace}
+.paired canvas{background:radial-gradient(ellipse at 33% 95%,#577d7c,transparent 62%),linear-gradient(90deg,#203340 64%,#162b38 64%)}
+.paired #hint,.paired #info{top:12px;left:16px;font:600 18px system-ui;letter-spacing:0;color:#fff2d8;pointer-events:none}
+.paired #info{left:64%;right:0;text-align:center}
+.paired small{font:600 11px monospace;color:#ffcf78;margin-top:4px;letter-spacing:.5px}
+.paired footer{padding:6px 12px;gap:8px;font-size:14px}
+</style>
+<canvas aria-label="Drag to rotate and tilt"></canvas><div id="hint">DRAG TO ORBIT</div><div id="info"></div><div id="names"></div>
+<footer><select aria-label="Associated Sims"></select><button id="prev" title="Previous page">‹</button><button id="next" title="Next page">›</button><button id="play">Pause</button><button id="reset">Reset</button></footer>
+<script>
+const cfg=/*DATA*/;
+const $=s=>document.querySelector(s),canvas=$('canvas'),menu=$('select');
+const {mesh,people,roster,mode}=cfg;
+const pair=cfg.pair;
+if(pair){
+ document.body.className='paired';
+ $('#hint').innerHTML=pair.name+'<small>'+(pair.preview?'SAMPLE CITY · ':'')+'FLOOR '+pair.floor+' · LOT '+pair.lot+'</small>';
+}
+const variants=['Classic','Cap','Stocky','Skirt','Short hair','Tote','Police'];
+let yaw=0,tilt=0,page=0,visible=false,playing=true,dirty=true,shown=[],started=false;
+const options=roster?cfg.groups:people.map((p,i)=>[p.title,[i]]);
+if(!options.length)options.push(['No assigned Sims',[]]);
+options.forEach(([label],i)=>menu.add(new Option(label,i)));
+function choose(n){
+ const ids=options[+menu.value][1],pages=Math.max(1,Math.ceil(ids.length/7));
+ page=(n+pages)%pages;
+ shown=ids.slice(page*7,page*7+7);
+ $('#prev').hidden=$('#next').hidden=pages<2;
+ $('#info').textContent=roster?ids.length+' SIMS   '+(page+1)+' / '+pages:'';
+ if(pair){
+   const p=people[shown[0]];
+   const label={Home:'Lives here',Staff:'Works here',Visitor:'Visits here'}[p.role];
+   $('#info').innerHTML='Sim #'+p.id+'<small>'+label+(p.role==='Staff'?' · '+p.shift:'')+'</small>';
+ }
+ $('#names').innerHTML=roster?shown.map(i=>{
+   const p=people[i];
+   return '<div><b>'+variants[p.variant]+' · '+p.id+'</b><small>'+p.life+'</small><small>'+p.job+'</small></div>';
+ }).join(''):'';
+ $('#play').hidden=!shown.length||mode==='idle'||mode==='sit';
+ dirty=true;
+}
+menu.onchange=()=>choose(0);
+$('#prev').onclick=()=>choose(page-1);
+$('#next').onclick=()=>choose(page+1);
+let simYaw=0,simTilt=0;
+$('#reset').onclick=canvas.ondblclick=()=>{yaw=tilt=simYaw=simTilt=0;dirty=true};
+$('#play').onclick=e=>{playing=!playing;e.target.textContent=playing?'Pause':'Play'};
+let drag;
+canvas.onpointerdown=e=>{
+ canvas.setPointerCapture(e.pointerId);
+ const person=pair&&e.offsetX>canvas.clientWidth*.64;
+ drag=[e.clientX,e.clientY,person?simYaw:yaw,person?simTilt:tilt,person];
+};
+canvas.onpointermove=e=>{
+ if(!drag)return;
+ const angle=drag[2]+(e.clientX-drag[0])*6.28/canvas.clientWidth*(drag[4]?2:1);
+ const pitch=Math.max(-.5,Math.min(.96,drag[3]+(e.clientY-drag[1])*2/canvas.clientHeight));
+ if(drag[4]){simYaw=angle;simTilt=pitch}else{yaw=angle;tilt=pitch}
+ dirty=true;
+};
+canvas.onlostpointercapture=()=>drag=null;
+// Folio forwards drags that started on the lightweight preview.
+window.addEventListener('message',event=>{
+ const m=event.data;
+ if(event.source!==parent||m?.type!=='folio-orbit'||!Number.isFinite(m.dx)||!Number.isFinite(m.dy))return;
+ const turn=m.dx*2*Math.PI;
+ const pitch=v=>Math.max(-.5,Math.min(.96,v+m.dy*2));
+ if(pair&&m.person){simYaw+=turn*2;simTilt=pitch(simTilt)}
+ else{yaw+=turn;tilt=pitch(tilt)}
+ dirty=true;
+});
+choose(0);
+async function init(){
+ const adapter=await navigator.gpu?.requestAdapter();
+ if(!adapter)throw Error('WebGPU unavailable');
+ const d=await adapter.requestDevice();
+ d.onuncapturederror=e=>$('#hint').textContent=e.error.message;
+ const ctx=canvas.getContext('webgpu'),format=navigator.gpu.getPreferredCanvasFormat();
+ ctx.configure({device:d,format,alphaMode:'premultiplied'});
+ const W=canvas.width=canvas.clientWidth*2,H=canvas.height=canvas.clientHeight*2;
+ const depthStencil={format:'depth24plus',depthWriteEnabled:true,depthCompare:'less'};
+ const depth=d.createTexture({size:[W,H],format:depthStencil.format,usage:GPUTextureUsage.RENDER_ATTACHMENT}).createView();
+ function buffer(array,usage=GPUBufferUsage.STORAGE){
+   const a=new Float32Array(array),b=d.createBuffer({size:a.byteLength,usage:usage|GPUBufferUsage.COPY_DST});
+   d.queue.writeBuffer(b,0,a);return b;
+ }
+ async function layer(code,house){
+   const module=d.createShaderModule({code});
+   const buffers=house?[{arrayStride:48,stepMode:'instance',attributes:[0,1,2].map(shaderLocation=>({shaderLocation,offset:16*shaderLocation,format:'float32x4'}))}]:[];
+   const pipeline=await d.createRenderPipelineAsync({layout:'auto',vertex:{module,entryPoint:'draw',buffers},fragment:{module,entryPoint:house?'facadeColor':'fragment',targets:[{format}]},depthStencil});
+   const uniform=buffer(28,GPUBufferUsage.UNIFORM);
+   const entries=[{binding:0,resource:{buffer:uniform}}];
+   if(!house){
+     // Keep instance 0 free so the rain example receives an umbrella.
+     const data=[...Array(28).fill(0),...people.flatMap(p=>p.body)];
+     for(const [binding,a] of [[2,data],[4,[0,0,mode==='sit'?7:mode==='play'?10:0,1]],[8,4096]])
+       entries.push({binding,resource:{buffer:buffer(a)}});
+   }
+   const group=d.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
+   const boxes=house?buffer(mesh,GPUBufferUsage.VERTEX):null;
+   return (pass,t)=>{
+     const a=(pair&&!house?simYaw:yaw)+(house?cfg.angle:mode==='turn'||mode==='sit'?1.35:.42);
+     const p=(pair&&!house?simTilt:tilt)+(house?cfg.pitch:.14);
+     const w=pair?W*(house?.64:.36):house?(people.length?W*.73:W):roster?W/7:mesh?W*.27:W;
+     const h=pair?H-100:house?H:roster?H*.78:mesh?H*.72:H;
+     const span=house?Math.max(cfg.diameter*h/w,cfg.top*Math.cos(p)+cfg.diameter*Math.abs(Math.sin(p)))*1.08:
+       Math.max(mode==='rain'?1.16:1.01,.61*h/w);
+     d.queue.writeBuffer(uniform,0,new Float32Array([
+       Math.sin(a),Math.cos(a),Math.sin(p),Math.cos(p),2*h/w/span,2/span,house?cfg.top/2:mode==='rain'?.45:.37,-1,
+       1,720,people.length+1,t,0,1,0,0,.8,.3,0,.65,+(mode==='rain'),+(mode==='snow'),0,1,0,0,12,1]));
+     pass.setPipeline(pipeline);pass.setBindGroup(0,group);
+     if(house){
+       pass.setViewport(0,H-h,w,h,0,1);pass.setVertexBuffer(0,boxes);pass.draw(36,mesh.length/12);
+     }else shown.forEach((i,j)=>{
+       pass.setViewport(roster?(j+(7-shown.length)/2)*w:W-w,roster?H*.04:H-h,w,h,0,1);
+       pass.draw(792,1,0,i+1);
+     });
+   };
+ }
+ const layers=await Promise.all([mesh&&layer(cfg.arch,true),people.length&&layer(cfg.agents,false)].filter(Boolean));
+ let last=0,t=0;
+ function tick(now){
+   if(!visible){last=0;return}
+   if(dirty||playing&&shown.length&&mode!=='idle'&&mode!=='sit'&&now-last>49){
+     if(playing&&last)t+=Math.min(100,now-last)/1000;
+     dirty=false;last=now;
+     const encoder=d.createCommandEncoder();
+     const pass=encoder.beginRenderPass({colorAttachments:[{view:ctx.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}],depthStencilAttachment:{view:depth,depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'}});
+     layers.forEach(draw=>draw(pass,t));pass.end();d.queue.submit([encoder.finish()]);
+     canvas.dataset.ready='yes';
+   }
+   requestAnimationFrame(tick);
+ }
+ resume=()=>requestAnimationFrame(tick);
+ if(visible)resume();
+}
+let resume;
+new IntersectionObserver(([e])=>{
+ if(visible===e.isIntersecting)return;
+ visible=e.isIntersecting;
+ if(visible){
+   dirty=true;
+   if(!started){started=true;init().catch(err=>$('#hint').textContent=err.message)}
+   else resume?.();
+ }
+}).observe(canvas);
+</script>

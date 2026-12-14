@@ -29,6 +29,13 @@ canvas.scoped{cursor:none}.viewtools #scope,.viewtools #toolHand,.viewtools #too
 .viewtools{flex-wrap:wrap;justify-content:flex-end;margin-left:12px}
 .city-events{position:absolute;left:15px;bottom:48px;margin:0;max-width:min(55%,390px);padding:7px 9px;border-radius:6px;background:#121822d9;color:#f7d39a;font-size:11px;pointer-events:none}
 .city-events:empty{display:none}
+.resident-card{position:absolute;top:15px;right:15px;width:min(250px,calc(100% - 30px));padding:12px;border:1px solid var(--line);border-radius:9px;background:#191c21f5}
+.resident-card header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.resident-card h2{margin:0;font-size:15px}
+.resident-card button{width:28px;height:28px;font-size:16px}
+.resident-card dl{display:grid;grid-template-columns:auto 1fr;gap:7px 12px;margin:8px 0 0;font-size:12px}
+.resident-card dt{color:var(--muted)}
+.resident-card dd{margin:0;overflow-wrap:anywhere}
 .plot-products{margin-bottom:12px}
 .plot-products h3{margin:4px 0 7px;font-size:13px}
 .plot-products table{border-collapse:collapse;width:100%;font-size:11px;text-align:left}
@@ -54,6 +61,24 @@ canvas.scoped{cursor:none}.viewtools #scope,.viewtools #toolHand,.viewtools #too
 .plot-modal-kicker{margin:0;font:600 10px/1 ui-monospace,monospace;letter-spacing:.12em;color:var(--accent)}
 .plot-modal-status{margin:0 0 14px;font-size:12px;color:var(--muted)}
 .plot-modal-card header button{width:34px;height:34px;font-size:14px}
+.plot-occupancy{margin-bottom:14px}
+.plot-occupancy h3{margin:0 0 8px;font-size:14px}
+.plot-occupancy h4{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin:0;font-size:12px}
+.plot-occupancy h4 span{color:var(--muted);font-weight:400}
+.plot-occupancy section{padding:8px 0;border-top:1px solid var(--line)}
+.plot-occupancy ul{margin:5px 0 0;padding:0;list-style:none}
+.plot-occupancy li{display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-size:12px}
+.plot-occupancy li span{color:var(--muted)}
+.plot-build-menu{border-top:1px solid var(--line);padding-top:8px}
+.plot-build-menu summary{cursor:pointer;font-size:12px;font-weight:650}
+.plot-build-menu[open] summary{margin-bottom:9px}
+button.plot-danger{color:#ffc3c4;background:#49272b;border-color:#925254;padding:0 9px}
+button.plot-danger:hover{background:#643035}
+.plot-delete-prompt{border:1px solid #925254;border-radius:7px;margin-top:10px;padding:9px 11px}
+.plot-delete-prompt p{font-size:12px;margin:0}
+.plot-delete-prompt .plot-modal-actions{margin-top:8px}
+.plot-zone-filter:not([hidden]){display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:12px}
+.plot-zone-filter select{flex:1;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#242830;color:var(--text);font:inherit}
 .plot-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:min(48vh,360px);overflow:auto;padding-right:2px}
 .plot-choices button{height:auto;min-height:58px;padding:10px;text-align:left;display:flex;flex-direction:column;gap:3px;align-items:stretch}
 .plot-choices button strong{font-size:13px}
@@ -86,3 +111,141 @@ canvas.scoped{cursor:none}.viewtools #scope,.viewtools #toolHand,.viewtools #too
 .time-presets{margin-top:9px}
 .time-presets button{height:27px}
 @media(max-width:650px){.karma-cash{font-size:28px}}
+
+/* The city image is the shared backdrop for the page and transparent viewport. */
+body {
+  background: #101729 url("art/concepts/skyline-nyc-16bit.png") center / cover fixed no-repeat;
+}
+.top {
+  position: relative;
+  z-index: 1;
+  min-height: 70px;
+  height: auto;
+  gap: 12px;
+  padding-block: 10px;
+  background: #111827ef;
+  border-color: #e9bb6759;
+}
+.brand p { display: none; }
+main { display: block; padding: 12px clamp(10px, 2vw, 30px); }
+.stage {
+  height: max(540px, calc(100dvh - 94px));
+  background: transparent;
+  border-color: #e9bb6770;
+  border-radius: 2px;
+}
+.stage::before {
+  z-index: 1;
+  height: auto;
+  inset: 8px;
+  background:
+    linear-gradient(var(--accent), var(--accent)) left top / 19px 2px,
+    linear-gradient(var(--accent), var(--accent)) left top / 2px 19px,
+    linear-gradient(var(--accent), var(--accent)) right top / 19px 2px,
+    linear-gradient(var(--accent), var(--accent)) right top / 2px 19px;
+  background-repeat: no-repeat;
+}
+.stage-label { text-shadow: 0 1px 5px #090d19, 0 2px 12px #090d19; }
+.stage-label h2 {
+  font-family: system-ui, sans-serif;
+  font-size: clamp(25px, 4vw, 42px);
+  font-weight: 750;
+}
+.stage-label p { color: #f0eaf5; }
+.stage-foot { padding: 8px 14px; background: #0f1625e8; }
+.viewtools {
+  width: max-content;
+  max-width: calc(100% - 20px);
+  left: 50%;
+  right: auto;
+  bottom: 37px;
+  transform: translateX(-50%);
+  margin: 0;
+  justify-content: center;
+  padding: 6px;
+  background: #111827ef;
+  border: 1px solid #b298665f;
+}
+.viewtools button { border-radius: 2px; }
+.viewtools button:active:not(:disabled) { transform: translateY(2px); }
+.viewtools button[aria-pressed=true]:not(#scope) {
+  color: #241705;
+  background: linear-gradient(155deg, #ffe2a3 41%, #edb759 42%, #dc9e43 83%, #aa7030 84%);
+  border-color: #ffe1a0;
+}
+.city-events { bottom: 92px; max-width: calc(100% - 30px); }
+.hud-menu { display: flex; align-items: center; gap: 8px; }
+.hud-gold {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 13px;
+  border-radius: 1px;
+  border-color: #f8cf82;
+  color: #261905;
+  background: linear-gradient(155deg, #ffe2a3 36%, #edb759 37%, #dc9e43 83%, #aa7030 84%);
+  box-shadow: 0 3px 0 #79501f, 0 5px 8px #070b14aa;
+  transition: transform 110ms ease, filter 110ms ease, box-shadow 110ms ease;
+}
+.hud-gold:hover { background: linear-gradient(155deg, #ffedc2 36%, #f8c77c 37%, #dca151 83%, #b67c37 84%); }
+.hud-gold:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 0 0 #79501f; filter: brightness(1.15); }
+.viewtools .cycle-tool { padding-inline: 0; }
+.clock-readout { display: grid; text-align: left; font: 700 13px/1 ui-monospace, monospace; }
+.clock-readout small { font: 700 9px/1.15 system-ui, sans-serif; }
+.clock-dial { position: relative; width: 18px; height: 18px; border: 2px solid currentColor; border-radius: 50%; }
+.clock-dial::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto auto 6px;
+  width: 2px;
+  height: 5px;
+  background: currentColor;
+  transform-origin: center 5px;
+  transform: rotate(var(--hour-angle, 270deg));
+}
+.forecast-icon {
+  width: 15px;
+  height: 11px;
+  background: currentColor;
+  clip-path: polygon(0 55%, 20% 55%, 20% 28%, 40% 28%, 40% 0, 70% 0, 70% 28%, 86% 28%, 86% 55%, 100% 55%, 100% 100%, 0 100%);
+}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hud-popout {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  padding: 18px;
+  color: var(--text);
+  background: #111827f7;
+  border: 1px solid #f2cb83;
+  border-radius: 3px;
+  box-shadow: 0 0 0 3px #111827, 0 0 0 4px #e9bb675e, 0 20px 65px #070a14cf;
+}
+.hud-popout:not(:popover-open) { display: none; }
+.hud-popout:popover-open { animation: hud-reveal 140ms ease-out; }
+.hud-popout::backdrop { background: #080f2259; }
+@keyframes hud-reveal {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.popout-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #e9bb6759; }
+.popout-heading h2 { margin: 0; font-size: 16px; color: #ffdda0; }
+.popout-heading button { width: 30px; height: 30px; font-size: 18px; border-color: #e9bb6770; border-radius: 2px; color: #ffdda0; }
+.hud-popout .panel { border-radius: 2px; }
+@media (max-width: 650px) {
+  .top { flex-wrap: wrap; min-height: 0; padding-inline: 10px; gap: 8px; }
+  .brand { gap: 7px; }
+  .brand h1 { font-size: 14px; }
+  .mark { width: 28px; height: 28px; }
+  .hud-menu { order: 3; width: 100%; }
+  .stage { height: max(470px, calc(100dvh - 115px)); }
+  .city-events { bottom: 132px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-gold { transition: none; }
+  .hud-popout:popover-open { animation: none; }
+}

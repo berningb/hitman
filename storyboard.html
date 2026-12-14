@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Social Fabric / Storyboard</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#121719;color:#f5f2e6;font:16px/1.5 system-ui;max-width:1500px;padding:0 4vw 80px}
+nav,header,section,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{position:sticky;top:0;background:#121719f7;border-bottom:1px solid #455052;z-index:2;padding:14px 0}
+b,small,label,button,select,a{font: bold 12px monospace;letter-spacing:.05em;text-transform:uppercase}
+b,small,a{color:#fdba79}b{margin-right:auto}
+button,select{background:#263235;color:white;border:1px solid #556263;padding:10px;cursor:pointer;border-radius:4px}
+button:hover,select:hover{border-color:#fdba79}input{accent-color:#fdba79;width:min(22vw,240px)}
+header{justify-content:space-between;margin:42px 0 20px}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(36px,5vw,76px);letter-spacing:-.06em;line-height:1.18}
+p{color:#b3c0be;max-width:760px;margin-top:8px}section{border-top:1px solid #455052;margin:46px 0 18px;padding-top:18px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr))}
+figure{background:#20292b;border-radius:7px;overflow:hidden}
+.stage{position:relative;background:radial-gradient(ellipse at 50% 80%,#577679,#30454e);aspect-ratio:1.22}
+canvas{width:100%;height:100%;display:block;position:absolute;object-fit:contain}
+.stage span{position:absolute;top:12px;left:12px;font:bold 12px monospace;background:#121719cc;padding:5px 9px;border-radius:3px}
+.stage .portrait{width:34%;height:48%;right:0;bottom:0;background:#152328de;border-radius:50% 0 0 0}
+figcaption{padding:16px}h3{font-size:20px}figcaption p{font-size:14px;margin-top:4px}
+#motion .stage{background:radial-gradient(ellipse at bottom,#956d58,#503f42)}
+footer{margin-top:38px}#error{color:salmon}
+@media(min-width:1140px){.grid{grid-template-columns:repeat(4,1fr)}}
+@media print{nav,footer{display:none}body{print-color-adjust:exact}.grid{grid-template-columns:repeat(3,1fr)}figure{break-inside:avoid}section{break-after:avoid}}
+</style>
+<nav><b>Social Fabric / Storyboard</b><button id="toggle">Pause</button><input id="seek" aria-label="Animation time" type="range" min="0" max="12" step=".01" value="0"><button id="step">+ Frame</button><select aria-label="Playback speed" id="rate"><option value=".25">¼ speed</option><option value=".5">½ speed</option><option value="1" selected>1× speed</option></select></nav>
+<p id="error" role="alert"></p>
+<header><div><small>01 &nbsp; / &nbsp; Daily routine</small><h1>One day in the tower</h1><p>Follow a resident from their front door to the end of their day. Pick a different shift to change the story.</p></div><select id="lead" aria-label="Follow a resident"></select></header>
+<div class="grid" id="story"></div>
+<section><small>02</small><h2>Faces on shift</h2></section>
+<div class="grid" id="cast"></div>
+<p>Each portrait pairs a resident with their assigned workplace. Indoor shifts happen off camera. Clothing varies by resident, with a dedicated uniform for police.</p>
+<section><small>03</small><h2>Movement &amp; weather</h2></section>
+<div class="grid" id="motion"></div>
+<section><small>04</small><h2>Building directory</h2><select aria-label="Building type" id="filter"><option value="">All buildings</option></select></section>
+<div class="grid" id="plots"></div>
+<footer><a href="/">Open game</a><p>Staged previews from the game’s models and shaders. Buildings in the directory share a sample plot for comparison.</p></footer>
+<script type="module" src="/storyboard.js"></script></html>
